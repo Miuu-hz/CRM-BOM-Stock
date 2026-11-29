@@ -29,6 +29,7 @@ import hrService, {
 } from '../../services/hr.service'
 import { accountsApi, Account } from '../../services/accounting'
 import PayslipPrint from './PayslipPrint'
+import { SearchableDropdown } from '../../components/common/SearchableDropdown'
 
 const STATUS_LABELS: Record<PayrollRunStatus, string> = {
   DRAFT: 'ร่าง (DRAFT)',
@@ -1072,19 +1073,17 @@ export default function Payroll() {
                 <label className="block text-xs font-medium text-[var(--fg-2)] mb-1">
                   บัญชีจ่ายเงิน (เงินสด / เงินฝากธนาคาร - หมวดสินทรัพย์) *
                 </label>
-                <select
-                  required
+                <SearchableDropdown
                   value={payAccountId}
-                  onChange={(e) => setPayAccountId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[var(--fg-1)]"
-                >
-                  <option value="">-- เลือกบัญชีสินทรัพย์ --</option>
-                  {assetAccounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.code} - {acc.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setPayAccountId}
+                  options={assetAccounts.map((acc) => ({
+                    id: acc.id,
+                    label: `${acc.code} - ${acc.name}`,
+                    searchText: `${acc.code} ${acc.name}`,
+                  }))}
+                  placeholder="-- เลือกบัญชีสินทรัพย์ --"
+                  className="w-full"
+                />
               </div>
 
               {(currentRun.lines || []).some((l) => Number(l.other_deduction || 0) > 0) && (
@@ -1092,19 +1091,17 @@ export default function Payroll() {
                   <label className="block text-xs font-medium text-[var(--fg-2)] mb-1">
                     บัญชีสำหรับรายการหักอื่นๆ *
                   </label>
-                  <select
-                    required
+                  <SearchableDropdown
                     value={otherDeductionAccountId}
-                    onChange={(e) => setOtherDeductionAccountId(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[var(--fg-1)]"
-                  >
-                    <option value="">-- เลือกบัญชี --</option>
-                    {allAccounts.map((acc) => (
-                      <option key={acc.id} value={acc.id}>
-                        {acc.code} - {acc.name}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setOtherDeductionAccountId}
+                    options={allAccounts.map((acc) => ({
+                      id: acc.id,
+                      label: `${acc.code} - ${acc.name}`,
+                      searchText: `${acc.code} ${acc.name}`,
+                    }))}
+                    placeholder="-- เลือกบัญชี --"
+                    className="w-full"
+                  />
                 </div>
               )}
 

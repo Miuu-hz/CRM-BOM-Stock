@@ -38,6 +38,7 @@ import { stockService } from '../services/stock'
 import { printBill } from '../utils/printBill'
 import toast from 'react-hot-toast'
 import { useApprovalGate } from '../components/common/ApprovalGate'
+import { SearchableDropdown } from '../components/common/SearchableDropdown'
 import { PaymentAttachments } from '../components/common/PaymentAttachments'
 import { useModalClose } from '../hooks/useModalClose'
 import { useOpenFromSearch } from '../hooks/useOpenFromSearch'
@@ -3131,11 +3132,13 @@ const Purchase = () => {
             <label className="block text-sm font-medium text-[var(--fg-2)] mb-1.5">
               {t('purchase.common.supplier')} <span className="text-danger">*</span>
             </label>
-            <select value={convertForm.supplier_id} onChange={e => setConvertForm(p => ({ ...p, supplier_id: e.target.value }))}
-              className="w-full px-3 py-2.5 bg-[var(--bg)] border border-[var(--border)] rounded-xl text-[var(--fg-1)] focus:outline-none focus:border-phopy-indigo">
-              <option value="">{t('purchase.convertToPO.selectSupplier')}</option>
-              {suppliers.map(s => <option key={s.id} value={s.id}>{s.code} · {s.name}</option>)}
-            </select>
+            <SearchableDropdown
+              value={convertForm.supplier_id}
+              onChange={val => setConvertForm(p => ({ ...p, supplier_id: val }))}
+              options={suppliers.map(s => ({ id: s.id, label: `${s.code} · ${s.name}`, searchText: `${s.code} ${s.name}` }))}
+              placeholder={t('purchase.convertToPO.selectSupplier')}
+              className="w-full"
+            />
           </div>
           <div>
             <label className="block text-sm font-medium text-[var(--fg-2)] mb-1.5">{t('purchase.convertToPO.expectedDelivery')}</label>
@@ -4576,14 +4579,17 @@ const Purchase = () => {
                   {item.skip_stock && (
                     <div>
                       <label htmlFor={`expense-account-${index}`} className="text-xs text-[var(--fg-4)] mb-0.5 block">{t('purchase.orderModal.expenseCategory')}</label>
-                      <select id={`expense-account-${index}`} value={item.expense_account_id || ''}
-                        onChange={e => updateOrderItem(index, 'expense_account_id', e.target.value || null)}
-                        className="w-full px-2.5 py-1.5 bg-[var(--surface)] border border-[var(--border)] rounded-lg text-sm text-[var(--fg-1)] focus:outline-none focus:border-phopy-indigo">
-                        <option value="">{t('purchase.orderModal.expenseCategoryDefault')}</option>
-                        {drAccounts.filter(a => a.type === 'EXPENSE').map(a => (
-                          <option key={a.id} value={a.id}>{a.code} {a.name}</option>
-                        ))}
-                      </select>
+                      <SearchableDropdown
+                        id={`expense-account-${index}`}
+                        value={item.expense_account_id || ''}
+                        onChange={val => updateOrderItem(index, 'expense_account_id', val || null)}
+                        options={[
+                          { id: '', label: t('purchase.orderModal.expenseCategoryDefault') },
+                          ...drAccounts.filter(a => a.type === 'EXPENSE').map(a => ({ id: a.id, label: `${a.code} ${a.name}`, searchText: `${a.code} ${a.name}` })),
+                        ]}
+                        placeholder={t('purchase.orderModal.expenseCategoryDefault')}
+                        className="w-full"
+                      />
                     </div>
                   )}
                 </div>
@@ -5293,20 +5299,23 @@ const Purchase = () => {
             {isView ? (
               <span className="flex-1 text-xs text-[var(--fg-2)] truncate">{t('purchase.journal.rawStockAccount')}</span>
             ) : (
-              <select value={invoiceForm.dr_account_id}
-                onChange={e => setInvoiceForm(p => ({ ...p, dr_account_id: e.target.value }))}
-                className="flex-1 min-w-0 px-2 py-1.5 bg-[var(--bg)] border border-[var(--border)] rounded-lg text-xs text-[var(--fg-1)] focus:outline-none focus:border-phopy-indigo">
-                <option value="">{t('purchase.invoiceModal.defaultDrAccount')}</option>
-                {['ASSET', 'EXPENSE'].map(type => {
-                  const group = drAccounts.filter(acc => acc.type === type)
-                  if (!group.length) return null
-                  return (
-                    <optgroup key={type} label={type === 'ASSET' ? t('purchase.accountType.asset') : t('purchase.accountType.expense')}>
-                      {group.map(acc => <option key={acc.id} value={acc.id}>{acc.code} – {acc.name}</option>)}
-                    </optgroup>
-                  )
-                })}
-              </select>
+              <SearchableDropdown
+                value={invoiceForm.dr_account_id}
+                onChange={val => setInvoiceForm(p => ({ ...p, dr_account_id: val }))}
+                options={[
+                  { id: '', label: t('purchase.invoiceModal.defaultDrAccount') },
+                  ...['ASSET', 'EXPENSE'].flatMap(type => {
+                    const groupLabel = type === 'ASSET' ? t('purchase.accountType.asset') : t('purchase.accountType.expense')
+                    return drAccounts.filter(acc => acc.type === type).map(acc => ({
+                      id: acc.id,
+                      label: `${acc.code} – ${acc.name}`,
+                      searchText: `${acc.code} ${acc.name} ${groupLabel}`,
+                    }))
+                  }),
+                ]}
+                placeholder={t('purchase.invoiceModal.defaultDrAccount')}
+                className="flex-1 min-w-0"
+              />
             )}
             <span className="shrink-0 text-xs font-mono font-semibold text-[var(--fg-1)] tabular-nums">{formatCurrency(subtotal - (invoiceForm.discount_amount || 0))}</span>
           </div>
@@ -5339,37 +5348,38 @@ const Purchase = () => {
                 return <span className="flex-1 text-xs text-[var(--fg-2)] truncate">{t('purchase.journal.accountsPayable')}</span>
               }
               return (
-                <select value={invoiceForm.pos_cash_movement_id ? `pos:${invoiceForm.pos_cash_movement_id}` : invoiceForm.cr_account_id}
-                  onChange={e => {
-                    const v = e.target.value
+                <SearchableDropdown
+                  value={invoiceForm.pos_cash_movement_id ? `pos:${invoiceForm.pos_cash_movement_id}` : invoiceForm.cr_account_id}
+                  onChange={v => {
                     setInvoiceForm(p => v.startsWith('pos:')
                       ? { ...p, pos_cash_movement_id: v.slice(4), cr_account_id: '', auto_pay: false }
                       : { ...p, pos_cash_movement_id: '', cr_account_id: v })
                   }}
-                  className="flex-1 min-w-0 px-2 py-1.5 bg-[var(--bg)] border border-[var(--border)] rounded-lg text-xs text-[var(--fg-1)] focus:outline-none focus:border-phopy-indigo">
-                  <option value="">{t('purchase.invoiceModal.defaultCrAccount')}</option>
-                  {isEdit
-                    ? crAccounts.map(acc => <option key={acc.id} value={acc.id}>{acc.code} – {acc.name}</option>)
-                    : <>
-                        {crAccounts.length > 0 && (
-                          <optgroup label={t('purchase.invoiceModal.crPayableGroup')}>
-                            {crAccounts.map(acc => <option key={acc.id} value={acc.id}>{acc.code} – {acc.name}</option>)}
-                          </optgroup>
-                        )}
-                        {posCashItems.length > 0 && (
-                          <optgroup label={t('purchase.invoiceModal.crPosCashGroup')}>
-                            {posCashItems.map(m => (
-                              <option key={m.id} value={`pos:${m.id}`}>{t('purchase.paymentModal.posCashOption', {
-                                shift: m.shift_number || '-',
-                                date: new Date(m.created_at).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' }),
-                                reason: m.reason || '-',
-                                amount: formatCurrency(m.remaining),
-                              })}</option>
-                            ))}
-                          </optgroup>
-                        )}
-                      </>}
-                </select>
+                  options={[
+                    { id: '', label: t('purchase.invoiceModal.defaultCrAccount') },
+                    ...(isEdit
+                      ? crAccounts.map(acc => ({ id: acc.id, label: `${acc.code} – ${acc.name}`, searchText: `${acc.code} ${acc.name}` }))
+                      : [
+                          ...crAccounts.map(acc => ({
+                            id: acc.id,
+                            label: `${acc.code} – ${acc.name}`,
+                            searchText: `${acc.code} ${acc.name} ${t('purchase.invoiceModal.crPayableGroup')}`,
+                          })),
+                          ...posCashItems.map(m => ({
+                            id: `pos:${m.id}`,
+                            label: t('purchase.paymentModal.posCashOption', {
+                              shift: m.shift_number || '-',
+                              date: new Date(m.created_at).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' }),
+                              reason: m.reason || '-',
+                              amount: formatCurrency(m.remaining),
+                            }),
+                            searchText: `${m.shift_number || ''} ${m.reason || ''} ${t('purchase.invoiceModal.crPosCashGroup')}`,
+                          })),
+                        ]),
+                  ]}
+                  placeholder={t('purchase.invoiceModal.defaultCrAccount')}
+                  className="flex-1 min-w-0"
+                />
               )
             })()}
             <span className="shrink-0 text-xs font-mono font-semibold text-warning tabular-nums">{formatCurrency(total)}</span>
@@ -5513,21 +5523,22 @@ const Purchase = () => {
           })()}
 
           <Field label={t('purchase.paymentModal.selectInvoice')}>
-            <select value={paymentForm.purchase_invoice_id}
-              onChange={e => {
-                const id  = e.target.value
+            <SearchableDropdown
+              value={paymentForm.purchase_invoice_id}
+              onChange={id => {
                 const inv = invoices.find(i => i.id === id)
                 setPaymentForm(p => ({ ...p, purchase_invoice_id: id, amount: inv?.balance_amount || 0 }))
               }}
-              className={inputCls()}>
-              <option value="">{t('purchase.paymentModal.invoicePlaceholder')}</option>
-              {invoices
-                
+              options={invoices
                 .filter(i => i.payment_status !== 'PAID' && i.status !== 'CANCELLED' && (!paymentForm.supplier_id || i.supplier_id === paymentForm.supplier_id))
-                .map(i => (
-                  <option key={i.id} value={i.id}>{t('purchase.paymentModal.invoiceOption', { piNumber: i.pi_number, amount: formatCurrency(i.balance_amount) })}</option>
-                ))}
-            </select>
+                .map(i => ({
+                  id: i.id,
+                  label: t('purchase.paymentModal.invoiceOption', { piNumber: i.pi_number, amount: formatCurrency(i.balance_amount) }),
+                  searchText: i.pi_number,
+                }))}
+              placeholder={t('purchase.paymentModal.invoicePlaceholder')}
+              className="w-full"
+            />
           </Field>
 
           {/* Invoice summary */}
@@ -5772,22 +5783,28 @@ const Purchase = () => {
       {/* References */}
       <div className="grid grid-cols-2 gap-4">
         <Field label={t('purchase.returnModal.po')}>
-          <select value={returnForm.purchase_order_id}
-            onChange={e => handleReturnPOChange(e.target.value)} className={inputCls()}>
-            <option value="">{t('purchase.returnModal.selectPO')}</option>
-            {orders.filter(o => o.status === 'RECEIVED' || o.status === 'PARTIAL').map(o => (
-              <option key={o.id} value={o.id}>{o.po_number} — {o.supplier_name}</option>
-            ))}
-          </select>
+          <SearchableDropdown
+            value={returnForm.purchase_order_id}
+            onChange={handleReturnPOChange}
+            options={orders.filter(o => o.status === 'RECEIVED' || o.status === 'PARTIAL').map(o => ({
+              id: o.id,
+              label: `${o.po_number} — ${o.supplier_name}`,
+              searchText: `${o.po_number} ${o.supplier_name}`,
+            }))}
+            placeholder={t('purchase.returnModal.selectPO')}
+            className="w-full"
+          />
         </Field>
         <Field label={t('purchase.returnModal.gr')}>
-          <select value={returnForm.goods_receipt_id}
-            onChange={e => setReturnForm(p => ({ ...p, goods_receipt_id: e.target.value }))} className={inputCls()}>
-            <option value="">{t('purchase.returnModal.selectGR')}</option>
-            {receipts
+          <SearchableDropdown
+            value={returnForm.goods_receipt_id}
+            onChange={val => setReturnForm(p => ({ ...p, goods_receipt_id: val }))}
+            options={receipts
               .filter(r => r.status === 'CONFIRMED' && (!returnForm.purchase_order_id || r.purchase_order_id === returnForm.purchase_order_id))
-              .map(r => <option key={r.id} value={r.id}>{r.gr_number} ({r.po_number})</option>)}
-          </select>
+              .map(r => ({ id: r.id, label: `${r.gr_number} (${r.po_number})`, searchText: `${r.gr_number} ${r.po_number}` }))}
+            placeholder={t('purchase.returnModal.selectGR')}
+            className="w-full"
+          />
         </Field>
       </div>
 

@@ -207,13 +207,12 @@ describe('หน้าเบิกล่วงหน้าและเงิน�
     // Modal จ่ายเงินเปิดขึ้นมา
     expect(await screen.findByRole('heading', { name: 'บันทึกจ่ายเงิน' })).toBeTruthy()
 
-    // รอให้ options บัญชีโหลดและแสดงผล
+    // รอให้บัญชีโหลด แล้วเปิด dropdown และเลือกบัญชี 1112
+    await waitFor(() => expect(mockAccounts.getAll).toHaveBeenCalled())
+    fireEvent.click(screen.getByLabelText(/บัญชีจ่ายเงิน/))
     const option1112 = await screen.findByRole('option', { name: /1112/ })
     expect(option1112).toBeTruthy()
-
-    // กำหนดค่าบัญชีและวันที่จ่ายเงิน
-    const accountSelect = screen.getByLabelText(/บัญชีจ่ายเงิน/)
-    fireEvent.change(accountSelect, { target: { value: 'acc-2' } })
+    fireEvent.mouseDown(option1112)
 
     const dateInput = screen.getByLabelText(/วันที่จ่ายเงิน/)
     fireEvent.change(dateInput, { target: { value: '2026-03-25' } })
@@ -241,8 +240,8 @@ describe('หน้าเบิกล่วงหน้าและเงิน�
     expect(await screen.findByRole('heading', { name: 'สร้างคำขอเบิก / เงินยืม' })).toBeTruthy()
 
     // เลือกพนักงาน
-    const empSelect = screen.getByLabelText(/พนักงาน \*/)
-    fireEvent.change(empSelect, { target: { value: 'emp-1' } })
+    fireEvent.click(screen.getByLabelText(/พนักงาน \*/))
+    fireEvent.mouseDown(screen.getByRole('option', { name: /EMP-001/ }))
 
     // เลือกประเภท LOAN
     const loanRadio = screen.getByLabelText('เงินยืม')
@@ -295,8 +294,8 @@ describe('หน้าเบิกล่วงหน้าและเงิน�
     const createBtn = await screen.findByRole('button', { name: /สร้างคำขอ/ })
     fireEvent.click(createBtn)
 
-    const empSelect = screen.getByLabelText(/พนักงาน \*/)
-    fireEvent.change(empSelect, { target: { value: 'emp-1' } })
+    fireEvent.click(screen.getByLabelText(/พนักงาน \*/))
+    fireEvent.mouseDown(screen.getByRole('option', { name: /EMP-001/ }))
 
     const amountInput = screen.getByLabelText(/ยอดเงิน \(บาท\) \*/)
     fireEvent.change(amountInput, { target: { value: '50000' } })
@@ -380,8 +379,8 @@ describe('หน้าเบิกล่วงหน้าและเงิน�
     })
 
     // เปลี่ยนตัวกรองพนักงาน
-    const empFilter = screen.getByLabelText('กรองตามพนักงาน')
-    fireEvent.change(empFilter, { target: { value: 'emp-1' } })
+    fireEvent.click(screen.getByLabelText('กรองตามพนักงาน'))
+    fireEvent.mouseDown(screen.getByRole('option', { name: /EMP-001/ }))
 
     await waitFor(() => {
       expect(mockHr.getAdvances).toHaveBeenCalledWith({
@@ -400,8 +399,8 @@ describe('หน้าเบิกล่วงหน้าและเงิน�
     expect(await screen.findByRole('heading', { name: 'สร้างคำขอเบิก / เงินยืม' })).toBeTruthy()
 
     // เลือกพนักงาน
-    const empSelect = screen.getByLabelText(/พนักงาน \*/)
-    fireEvent.change(empSelect, { target: { value: 'emp-1' } })
+    fireEvent.click(screen.getByLabelText(/พนักงาน \*/))
+    fireEvent.mouseDown(screen.getByRole('option', { name: /EMP-001/ }))
 
     // เลือกประเภท LOAN
     const loanRadio = screen.getByLabelText('เงินยืม')
@@ -451,7 +450,9 @@ describe('หน้าเบิกล่วงหน้าและเงิน�
 
     expect(await screen.findByRole('heading', { name: 'บันทึกรับคืนเงินสด' })).toBeTruthy()
 
-    // รอให้ options บัญชีโหลดและแสดงผล
+    // รอให้ options บัญชีโหลดและเปิดดูตัวเลือกใน dropdown (โดยไม่เปลี่ยนค่าเริ่มต้น acc-1)
+    await waitFor(() => expect(mockAccounts.getAll).toHaveBeenCalled())
+    fireEvent.click(screen.getByLabelText(/บัญชีรับเงิน/))
     const option1112 = await screen.findByRole('option', { name: /1112/ })
     expect(option1112).toBeTruthy()
 

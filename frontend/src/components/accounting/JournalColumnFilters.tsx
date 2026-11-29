@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Filter, X } from 'lucide-react'
 import type { Account } from '../../services/accounting'
+import { SearchableDropdown } from '../common/SearchableDropdown'
 
 // ==================== ตัวกรองสมุดรายวัน (เก็บใน URL search params) ====================
 
@@ -242,17 +243,22 @@ function DescriptionFilterBody({ f, typeCounts, typeLabel, accounts, onApply }: 
           onKeyDown={e => { if (e.key === 'Enter') onApply(d) }} className={`${inputCls} mt-1`} />
       </label>
       <label className="block text-xs text-[var(--fg-4)]">มีบัญชีนี้ในบรรทัด
-        <select value={d.acc} onChange={e => setD({ acc: e.target.value })} className={`${inputCls} mt-1`}>
-          <option value="">ทุกบัญชี</option>
-          {Object.entries(TYPE_GROUP_LABEL).map(([type, label]) => {
-            const group = accounts.filter(a => a.type === type)
-            return group.length ? (
-              <optgroup key={type} label={label}>
-                {group.map(a => <option key={a.id} value={a.id}>{a.code} – {a.name}</option>)}
-              </optgroup>
-            ) : null
-          })}
-        </select>
+        <SearchableDropdown
+          value={d.acc}
+          onChange={val => setD({ acc: val })}
+          options={[
+            { id: '', label: 'ทุกบัญชี' },
+            ...Object.entries(TYPE_GROUP_LABEL).flatMap(([type, label]) =>
+              accounts.filter(a => a.type === type).map(a => ({
+                id: a.id,
+                label: `${a.code} – ${a.name}`,
+                searchText: `${a.code} ${a.name} ${label}`,
+              }))
+            ),
+          ]}
+          clearable={false}
+          className="mt-1"
+        />
       </label>
       <Actions onApply={() => onApply(d)} onClear={() => onApply({ types: [], q: '', acc: '' })} />
     </>

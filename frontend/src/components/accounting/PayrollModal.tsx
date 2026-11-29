@@ -6,6 +6,7 @@ import { journalApi, type Account } from '../../services/accounting'
 import { useSubscription } from '../../contexts/SubscriptionContext'
 import { hrService } from '../../services/hr.service'
 import { useModalClose } from '../../hooks/useModalClose'
+import { SearchableDropdown } from '../common/SearchableDropdown'
 import { PayrollHistoryNote, normName, periodLabel, useEmployeeNames, usePayrollHistory } from './PayrollHistoryNote'
 
 // บันทึกจ่ายเงินเดือนเป็น JE (reference_type PAYROLL) — ไม่มีโมดูล HR แยก ยอดรายคนเก็บที่ payroll_lines + memo ของรายการ
@@ -162,10 +163,13 @@ export function PayrollModal({ accounts, onClose, onSuccess }: {
               <input type="date" value={payDate} onChange={e => setPayDate(e.target.value)} className={`${inputCls} mt-1.5`} />
             </label>
             <label className="block text-xs text-[var(--fg-3)]">จ่ายจากบัญชี *
-              <select value={payAccountId} onChange={e => setPayAccountId(e.target.value)} className={`${inputCls} mt-1.5`}>
-                <option value="">— เลือกบัญชี —</option>
-                {payChoices.map(a => <option key={a.id} value={a.id}>{a.code} – {a.name}</option>)}
-              </select>
+              <SearchableDropdown
+                value={payAccountId}
+                onChange={setPayAccountId}
+                options={payChoices.map(a => ({ id: a.id, label: `${a.code} – ${a.name}`, searchText: `${a.code} ${a.name}` }))}
+                placeholder="— เลือกบัญชี —"
+                className="mt-1.5"
+              />
             </label>
           </div>
 
@@ -259,10 +263,13 @@ export function PayrollModal({ accounts, onClose, onSuccess }: {
             {other > 0 && (
               <label className="block rounded-lg border border-[var(--border)] p-3 text-xs text-[var(--fg-3)]">
                 ยอดหักอื่นๆ ลงบัญชี * <span className="text-[var(--fg-4)]">(ค่าเริ่มต้น 2102 เจ้าหนี้อื่น · เงินเบิกล่วงหน้าใช้ 1105 ลูกหนี้อื่น)</span>
-                <select value={otherAccountId} onChange={e => setOtherAccountId(e.target.value)} className={`${inputCls} mt-1.5`}>
-                  <option value="">— เลือกบัญชี —</option>
-                  {otherChoices.map(a => <option key={a.id} value={a.id}>{a.code} – {a.name}</option>)}
-                </select>
+                <SearchableDropdown
+                  value={otherAccountId}
+                  onChange={setOtherAccountId}
+                  options={otherChoices.map(a => ({ id: a.id, label: `${a.code} – ${a.name}`, searchText: `${a.code} ${a.name}` }))}
+                  placeholder="— เลือกบัญชี —"
+                  className="mt-1.5"
+                />
               </label>
             )}
           </div>

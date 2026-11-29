@@ -6,6 +6,7 @@ import { useModalClose } from '../../hooks/useModalClose'
 import bankAccountsService, { type BankAccount } from '../../services/bankAccounts.service'
 import salesService, { type CustomerCredit, type OpenInvoice } from '../../services/sales.service'
 import { todayBangkokStr } from './BuybackModal'
+import { SearchableDropdown } from '../common/SearchableDropdown'
 
 const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100
 const fmtMoney = (n: number) => `฿${round2(n).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -174,17 +175,13 @@ export function OffsetModal({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs text-[var(--fg-3)] mb-1">แหล่งเครดิต *</label>
-                    <select
+                    <SearchableDropdown
                       value={creditId}
-                      onChange={(e) => { setCreditId(e.target.value); setApplyMap({}) }}
-                      className="phopy-input w-full"
-                      required
-                    >
-                      <option value="">-- เลือกเครดิต --</option>
-                      {credits.map((c) => (
-                        <option key={c.id} value={c.id}>{sourceLabel(c)}</option>
-                      ))}
-                    </select>
+                      onChange={(val) => { setCreditId(val); setApplyMap({}) }}
+                      options={credits.map((c) => ({ id: c.id, label: sourceLabel(c), searchText: c.source_number }))}
+                      placeholder="-- เลือกเครดิต --"
+                      className="w-full"
+                    />
                   </div>
                   <div>
                     <label className="block text-xs text-[var(--fg-3)] mb-1">วันที่หักกลบ *</label>
@@ -415,22 +412,17 @@ export function RefundModal({
               <>
                 <div>
                   <label className="block text-xs text-[var(--fg-3)] mb-1">แหล่งเครดิต *</label>
-                  <select
+                  <SearchableDropdown
                     value={creditId}
-                    onChange={(e) => {
-                      const id = e.target.value
+                    onChange={(id) => {
                       setCreditId(id)
                       const c = credits.find((x) => x.id === id)
                       if (c) setAmount(String(round2(Number(c.balance))))
                     }}
-                    className="phopy-input w-full"
-                    required
-                  >
-                    <option value="">-- เลือกเครดิต --</option>
-                    {credits.map((c) => (
-                      <option key={c.id} value={c.id}>{sourceLabel(c)}</option>
-                    ))}
-                  </select>
+                    options={credits.map((c) => ({ id: c.id, label: sourceLabel(c), searchText: c.source_number }))}
+                    placeholder="-- เลือกเครดิต --"
+                    className="w-full"
+                  />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

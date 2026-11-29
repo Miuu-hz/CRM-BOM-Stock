@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { Building2, Plus, Pencil, Trash2, X, CornerDownRight } from 'lucide-react'
 import toast from 'react-hot-toast'
 import hrService, { BusinessUnit, Employee, OrgUnit, OrgUnitInput } from '../../services/hr.service'
+import { SearchableDropdown } from '../../components/common/SearchableDropdown'
 
 const BUSINESS_UNIT_LABELS: Record<BusinessUnit, string> = {
   RETAIL: 'หน้าร้าน (POS)',
@@ -260,33 +261,35 @@ export default function OrgUnits() {
               </div>
               <div>
                 <label className="block text-xs font-medium text-[var(--fg-2)] mb-1">สังกัดหน่วยงานแม่ (Parent Unit)</label>
-                <select
+                <SearchableDropdown
                   value={parentId}
-                  onChange={(e) => setParentId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[var(--fg-1)]"
-                >
-                  <option value="">-- ระดับสูงสุด (ไม่มีหน่วยงานแม่) --</option>
-                  {units
-                    .filter((u) => !editing || u.id !== editing.id)
-                    .map((u) => (
-                      <option key={u.id} value={u.id}>{u.name}</option>
-                    ))}
-                </select>
+                  onChange={setParentId}
+                  options={[
+                    { id: '', label: '-- ระดับสูงสุด (ไม่มีหน่วยงานแม่) --' },
+                    ...units
+                      .filter((u) => !editing || u.id !== editing.id)
+                      .map((u) => ({ id: u.id, label: u.name })),
+                  ]}
+                  placeholder="-- ระดับสูงสุด (ไม่มีหน่วยงานแม่) --"
+                  className="w-full"
+                />
               </div>
               <div>
                 <label className="block text-xs font-medium text-[var(--fg-2)] mb-1">หัวหน้าหน่วยงาน (Manager)</label>
-                <select
+                <SearchableDropdown
                   value={managerId}
-                  onChange={(e) => setManagerId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[var(--fg-1)]"
-                >
-                  <option value="">-- ไม่ระบุ --</option>
-                  {employees.map((emp) => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.code} - {emp.first_name} {emp.last_name || ''}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setManagerId}
+                  options={[
+                    { id: '', label: '-- ไม่ระบุ --' },
+                    ...employees.map((emp) => ({
+                      id: emp.id,
+                      label: `${emp.code} - ${emp.first_name} ${emp.last_name || ''}`,
+                      searchText: `${emp.code} ${emp.first_name} ${emp.last_name || ''}`,
+                    })),
+                  ]}
+                  placeholder="-- ไม่ระบุ --"
+                  className="w-full"
+                />
               </div>
               <div>
                 <label className="block text-xs font-medium text-[var(--fg-2)] mb-1">สายธุรกิจ (Business Unit)</label>

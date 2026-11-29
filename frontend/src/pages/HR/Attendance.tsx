@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, useCallback, ChangeEvent, DragEvent, FormEvent } from 'react'
+import { Fragment, useEffect, useState, useCallback, useMemo, ChangeEvent, DragEvent, FormEvent } from 'react'
 import {
   Clock,
   Upload,
@@ -22,6 +22,7 @@ import hrService, {
   EmployeeAttendanceSummary,
   NoShiftEmployee,
 } from '../../services/hr.service'
+import { SearchableDropdown } from '../../components/common/SearchableDropdown'
 
 type TabKey = 'summary' | 'import' | 'unmapped' | 'shifts'
 
@@ -83,6 +84,16 @@ export default function Attendance() {
   const [editingShift, setEditingShift] = useState<Shift | null>(null)
   const [shiftForm, setShiftForm] = useState<ShiftFormState>(emptyShiftForm())
   const [savingShift, setSavingShift] = useState(false)
+
+  const employeeOptions = useMemo(
+    () =>
+      employees.map(emp => ({
+        id: emp.id,
+        label: `${emp.code} — ${emp.first_name} ${emp.last_name}`,
+        searchText: `${emp.code} ${emp.first_name} ${emp.last_name || ''}`,
+      })),
+    [employees]
+  )
 
   const loadSummary = useCallback(async () => {
     setLoadingSummary(true)
@@ -586,20 +597,15 @@ export default function Attendance() {
                     <td className="px-4 py-3 font-mono text-xs">{item.last_punch}</td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
-                        <select
+                        <SearchableDropdown
                           value={selectedEmpByPin[item.pin] || ''}
-                          onChange={e =>
-                            setSelectedEmpByPin(prev => ({ ...prev, [item.pin]: e.target.value }))
+                          onChange={val =>
+                            setSelectedEmpByPin(prev => ({ ...prev, [item.pin]: val }))
                           }
-                          className="px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm"
-                        >
-                          <option value="">-- เลือกพนักงาน --</option>
-                          {employees.map(emp => (
-                            <option key={emp.id} value={emp.id}>
-                              {emp.code} — {emp.first_name} {emp.last_name}
-                            </option>
-                          ))}
-                        </select>
+                          options={employeeOptions}
+                          placeholder="-- เลือกพนักงาน --"
+                          className="min-w-[200px]"
+                        />
                         <button
                           type="button"
                           disabled={mappingPin === item.pin}

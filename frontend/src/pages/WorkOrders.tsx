@@ -1440,7 +1440,11 @@ function AddSubcontractModal({ open, workOrderId, onClose, onSaved }: {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!supplierId || ratePerUnit <= 0 || agreedQty <= 0) return
+    if (!supplierId) {
+      toast.error('กรุณาเลือกผู้รับจ้าง')
+      return
+    }
+    if (ratePerUnit <= 0 || agreedQty <= 0) return
     setSaving(true)
     try {
       await subcontractService.create({
@@ -1492,14 +1496,17 @@ function AddSubcontractModal({ open, workOrderId, onClose, onSaved }: {
               </div>
               <div>
                 <label className="text-xs text-[var(--fg-4)] mb-1 block">{t('workOrders.subcontract.supplierLabel')}</label>
-                <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className="phopy-input w-full" required>
-                  <option value="">{t('workOrders.subcontract.selectSupplier')}</option>
-                  {suppliers.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}{s.type === 'SERVICE' ? ` (${t('workOrders.subcontract.serviceType')})` : ''}
-                    </option>
-                  ))}
-                </select>
+                <SearchableDropdown
+                  value={supplierId}
+                  onChange={setSupplierId}
+                  options={suppliers.map((s) => ({
+                    id: s.id,
+                    label: `${s.name}${s.type === 'SERVICE' ? ` (${t('workOrders.subcontract.serviceType')})` : ''}`,
+                    searchText: s.name,
+                  }))}
+                  placeholder={t('workOrders.subcontract.selectSupplier')}
+                  className="w-full"
+                />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -1659,6 +1666,11 @@ function IssueMaterialsModal({ contract, onClose, onSaved }: {
   }
   const hasShortRow = rows.some(isRowShort)
 
+  const stockItemOptions = useMemo(
+    () => stockItems.map((s) => ({ id: s.id, label: `${s.name} (${s.quantity} ${unitLabel(s.unit)})`, searchText: s.name })),
+    [stockItems]
+  )
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     const items = rows.filter(r => r.stock_item_id && r.quantity > 0)
@@ -1692,13 +1704,13 @@ function IssueMaterialsModal({ contract, onClose, onSaved }: {
                   return (
                     <div key={i} className="space-y-1">
                       <div className="flex gap-2 items-start">
-                        <select value={row.stock_item_id} onChange={(e) => updateRow(i, { stock_item_id: e.target.value })}
-                          className="phopy-input flex-1 text-sm">
-                          <option value="">{t('workOrders.subcontract.selectItem')}</option>
-                          {stockItems.map((s) => (
-                            <option key={s.id} value={s.id}>{s.name} ({s.quantity} {unitLabel(s.unit)})</option>
-                          ))}
-                        </select>
+                        <SearchableDropdown
+                          value={row.stock_item_id}
+                          onChange={(val) => updateRow(i, { stock_item_id: val })}
+                          options={stockItemOptions}
+                          placeholder={t('workOrders.subcontract.selectItem')}
+                          className="flex-1"
+                        />
                         <input type="number" min="0" step="0.01" value={row.quantity || ''}
                           onChange={(e) => updateRow(i, { quantity: Number(e.target.value) })}
                           placeholder={t('workOrders.subcontract.quantity')}

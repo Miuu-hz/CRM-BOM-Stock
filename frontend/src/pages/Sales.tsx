@@ -26,6 +26,7 @@ import { timeAgo } from '../utils/timeAgo'
 import { calcVat, calcDocTotals, type VatMode, vatModeOf, vatModeToFields, defaultVatMode, vatModeWarning, VAT_MODE_LABEL } from '../utils/vat'
 import { priceForSaleUnit, applyRepricedRow } from '../utils/salePrice'
 import { ProduceShortfallDialog } from '../components/sales/ProduceShortfallDialog'
+import { SearchableDropdown } from '../components/common/SearchableDropdown'
 
 // Types
 // รายการเดียวในฟีด "ความเคลื่อนไหวล่าสุด" — มาจากคิวรี UNION ฝั่ง backend
@@ -4752,15 +4753,17 @@ function CreateCreditNoteModal({ onClose, onSaved }: { onClose: () => void; onSa
 
           <div>
             <label className="text-xs text-[var(--fg-4)] mb-1.5 block">{t('sales.creditNoteModal.invoiceLabel')}</label>
-            <select value={invoiceId} onChange={e => setInvoiceId(e.target.value)}
-              className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-lg px-3 py-2.5 text-[var(--fg-1)] text-sm focus:outline-none focus:border-phopy-indigo">
-              <option value="">{t('sales.creditNoteModal.selectInvoice')}</option>
-              {invoices.map((inv: any) => (
-                <option key={inv.id} value={inv.id}>
-                  {inv.invoice_number} · {inv.customer_name} · ฿{Number(inv.total_amount).toLocaleString('th-TH')}
-                </option>
-              ))}
-            </select>
+            <SearchableDropdown
+              value={invoiceId}
+              onChange={setInvoiceId}
+              options={invoices.map((inv: any) => ({
+                id: inv.id,
+                label: `${inv.invoice_number} · ${inv.customer_name} · ฿${Number(inv.total_amount).toLocaleString('th-TH')}`,
+                searchText: `${inv.invoice_number} ${inv.customer_name}`,
+              }))}
+              placeholder={t('sales.creditNoteModal.selectInvoice')}
+              className="w-full"
+            />
             <p className="text-xs text-[var(--fg-4)] mt-1">
               {t('sales.creditNoteModal.buybackHint', { defaultValue: 'หาใบเดิมไม่เจอ? ใช้รับซื้อคืนใน CRM' })}
             </p>

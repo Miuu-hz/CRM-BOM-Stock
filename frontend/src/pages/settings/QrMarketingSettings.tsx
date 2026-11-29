@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { Gift, ImagePlus, Megaphone, Plus, Tag, Trash2 } from 'lucide-react'
 import api from '../../services/api'
+import { SearchableDropdown } from '../../components/common/SearchableDropdown'
 
 // Settings → QR โปร / แลกแต้ม / โฆษณา — สิ่งที่ลูกค้าเห็นในแท็บ "โปรและแลกแต้ม" และ Pop-up บนหน้า QR สั่งที่โต๊ะ
 // backend: routes/qr-marketing.routes.ts
@@ -21,10 +22,13 @@ const MAX_AD_MB = 15
 
 function MenuSelect({ menus, value, onChange, placeholder }: { menus: Menu[]; value: string; onChange: (v: string) => void; placeholder: string }) {
   return (
-    <select className={input} value={value} onChange={e => onChange(e.target.value)}>
-      <option value="">{placeholder}</option>
-      {menus.map(m => <option key={m.id} value={m.id}>{m.product_name}</option>)}
-    </select>
+    <SearchableDropdown
+      value={value}
+      onChange={onChange}
+      options={menus.map(m => ({ id: m.id, label: m.product_name }))}
+      placeholder={placeholder}
+      className="w-full"
+    />
   )
 }
 

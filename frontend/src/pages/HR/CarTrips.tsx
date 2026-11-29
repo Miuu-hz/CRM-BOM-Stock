@@ -19,6 +19,7 @@ import hrTripService, {
   TRIP_FLAG_LABELS,
 } from '../../services/hrTrip.service'
 import hrService, { Employee } from '../../services/hr.service'
+import { SearchableDropdown } from '../../components/common/SearchableDropdown'
 
 const fmtDateTime = (iso?: string | null): string => {
   if (!iso) return '-'
@@ -285,19 +286,21 @@ export default function CarTrips({ mode = 'trips' }: { mode?: 'trips' | 'vehicle
                 <label htmlFor={empFilterId} className="block text-xs font-medium text-[var(--fg-3)] mb-1">
                   พนักงาน
                 </label>
-                <select
+                <SearchableDropdown
                   id={empFilterId}
                   value={filterEmployeeId}
-                  onChange={(e) => setFilterEmployeeId(e.target.value)}
-                  className="phopy-input w-full text-xs sm:text-sm"
-                >
-                  <option value="">ทั้งหมด</option>
-                  {employees.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.first_name} {e.last_name || ''} ({e.code})
-                    </option>
-                  ))}
-                </select>
+                  onChange={setFilterEmployeeId}
+                  options={[
+                    { id: '', label: 'ทั้งหมด' },
+                    ...employees.map((e) => ({
+                      id: e.id,
+                      label: `${e.first_name} ${e.last_name || ''} (${e.code})`,
+                      searchText: `${e.code} ${e.first_name} ${e.last_name || ''}`,
+                    })),
+                  ]}
+                  clearable={false}
+                  className="w-full"
+                />
               </div>
               <div>
                 <label htmlFor={vehFilterId} className="block text-xs font-medium text-[var(--fg-3)] mb-1">

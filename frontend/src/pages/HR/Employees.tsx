@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { Users, Plus, Search, Pencil, UserMinus, X, MessageCircle } from 'lucide-react'
 import toast from 'react-hot-toast'
 import hrService, { Employee, EmployeeInput, EmployeeStatus, EmploymentType, FaceEnrollmentStatus, LinkableUser, OrgUnit, PayItem, Shift } from '../../services/hr.service'
+import { SearchableDropdown } from '../../components/common/SearchableDropdown'
 
 const EMPLOYMENT_TYPE_LABELS: Record<EmploymentType, string> = {
   MONTHLY: 'รายเดือน',
@@ -345,17 +346,17 @@ export default function Employees() {
             className="w-full pl-9 pr-3 py-2 text-sm rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[var(--fg-1)]"
           />
         </div>
-        <select
-          value={filterOrgUnit}
-          onChange={(e) => setFilterOrgUnit(e.target.value)}
+        <SearchableDropdown
           aria-label="กรองตามหน่วยงาน"
-          className="px-3 py-2 text-sm rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[var(--fg-1)]"
-        >
-          <option value="">ทุกหน่วยงาน</option>
-          {orgUnits.map((u) => (
-            <option key={u.id} value={u.id}>{u.name}</option>
-          ))}
-        </select>
+          value={filterOrgUnit}
+          onChange={setFilterOrgUnit}
+          options={[
+            { id: '', label: 'ทุกหน่วยงาน' },
+            ...orgUnits.map((u) => ({ id: u.id, label: u.name })),
+          ]}
+          clearable={false}
+          className="min-w-[180px]"
+        />
         <select
           value={filterStatus}
           onChange={(e) => setFilterStatus(e.target.value)}
@@ -531,16 +532,13 @@ export default function Employees() {
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-[var(--fg-2)] mb-1">หน่วยงาน (Org Unit)</label>
-                  <select
+                  <SearchableDropdown
                     value={form.org_unit_id}
-                    onChange={(e) => setForm({ ...form, org_unit_id: e.target.value })}
-                    className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[var(--fg-1)]"
-                  >
-                    <option value="">-- ไม่ระบุ --</option>
-                    {orgUnits.map((u) => (
-                      <option key={u.id} value={u.id}>{u.name}</option>
-                    ))}
-                  </select>
+                    onChange={(val) => setForm({ ...form, org_unit_id: val })}
+                    options={orgUnits.map((u) => ({ id: u.id, label: u.name }))}
+                    placeholder="-- ไม่ระบุ --"
+                    className="w-full"
+                  />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-[var(--fg-2)] mb-1">ตำแหน่ง</label>
@@ -667,21 +665,20 @@ export default function Employees() {
                 {linkable && (
                   <div>
                     <label className="block text-xs font-medium text-[var(--fg-2)] mb-1">บัญชีผู้ใช้ ERP ที่ผูก</label>
-                    <select
+                    <SearchableDropdown
                       aria-label="บัญชีผู้ใช้ ERP ที่ผูก"
                       value={form.user_id}
-                      onChange={(e) => setForm({ ...form, user_id: e.target.value })}
-                      className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[var(--fg-1)]"
-                    >
-                      <option value="">-- ไม่ผูกบัญชี --</option>
-                      {linkable
+                      onChange={(val) => setForm({ ...form, user_id: val })}
+                      options={linkable
                         .filter((u) => u.id === editing?.user_id || (!u.line_only && u.status === 'active'))
-                        .map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.line_only ? `${u.name} (LINE อย่างเดียว)` : `${u.name} — ${u.email}`}
-                          </option>
-                        ))}
-                    </select>
+                        .map((u) => ({
+                          id: u.id,
+                          label: u.line_only ? `${u.name} (LINE อย่างเดียว)` : `${u.name} — ${u.email}`,
+                          searchText: `${u.name} ${u.email || ''}`,
+                        }))}
+                      placeholder="-- ไม่ผูกบัญชี --"
+                      className="w-full"
+                    />
                   </div>
                 )}
                 <div>

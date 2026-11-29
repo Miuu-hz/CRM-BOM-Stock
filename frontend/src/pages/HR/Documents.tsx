@@ -8,6 +8,7 @@ import hrDocumentService, {
 } from '../../services/hrDocument.service'
 import { PaymentAttachments } from '../../components/common/PaymentAttachments'
 import { PRINT_KEY } from './DocumentPrint'
+import { SearchableDropdown } from '../../components/common/SearchableDropdown'
 
 type TabKey = 'expiring' | 'documents' | 'templates'
 type ExpiringRow = { key: string; employee_name: string; kind: string; title: string; expires_on: string; days_left: number }
@@ -229,10 +230,14 @@ export default function Documents() {
           <div className="phopy-card p-5 w-full max-w-lg space-y-3 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between"><h3 className="font-bold">{docForm.id ? 'แก้ไขเอกสาร' : 'เพิ่มเอกสาร'}</h3><button aria-label="ปิด" onClick={() => setDocForm(null)}><X size={18} /></button></div>
             <label className="block">พนักงาน
-              <select className={input} disabled={!!docForm.id} value={docForm.employee_id} onChange={e => setDocForm({ ...docForm, employee_id: e.target.value })}>
-                <option value="">เลือกพนักงาน</option>
-                {employees.map(e => <option key={e.id} value={e.id}>{empName(e)}</option>)}
-              </select>
+              <SearchableDropdown
+                value={docForm.employee_id}
+                onChange={val => setDocForm({ ...docForm, employee_id: val })}
+                options={employees.map(e => ({ id: e.id, label: empName(e), searchText: `${e.code} ${e.first_name} ${e.last_name || ''}` }))}
+                placeholder="เลือกพนักงาน"
+                disabled={!!docForm.id}
+                className="w-full"
+              />
             </label>
             <label className="block">ประเภท
               <select className={input} value={docForm.doc_type} onChange={e => setDocForm({ ...docForm, doc_type: e.target.value as DocType })}>
@@ -286,10 +291,13 @@ export default function Documents() {
           <div className="phopy-card p-5 w-full max-w-md space-y-3">
             <h3 className="font-bold">สร้างเอกสารจาก "{genTpl.name}"</h3>
             <label className="block">พนักงาน
-              <select className={input} value={genEmp} onChange={e => setGenEmp(e.target.value)}>
-                <option value="">เลือกพนักงาน</option>
-                {employees.map(e => <option key={e.id} value={e.id}>{empName(e)}</option>)}
-              </select>
+              <SearchableDropdown
+                value={genEmp}
+                onChange={setGenEmp}
+                options={employees.map(e => ({ id: e.id, label: empName(e), searchText: `${e.code} ${e.first_name} ${e.last_name || ''}` }))}
+                placeholder="เลือกพนักงาน"
+                className="w-full"
+              />
             </label>
             <div className="flex justify-end gap-2">
               <button className="phopy-btn" onClick={() => setGenTpl(null)}>ยกเลิก</button>

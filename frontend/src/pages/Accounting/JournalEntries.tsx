@@ -29,6 +29,7 @@ import { moneyAccountsOf, leafAccountsOfType, leafAccountsOf } from './quickEntr
 import toast from 'react-hot-toast'
 import { useModalClose } from '../../hooks/useModalClose'
 import { SourceDocSection } from '../../components/accounting/SourceDocSection'
+import { SearchableDropdown } from '../../components/common/SearchableDropdown'
 import { PayrollModal } from '../../components/accounting/PayrollModal'
 import {
   ActiveFilterBar, activeFilterChips, columnFilterCells, readFilters, toApiParams, writeFilters,
@@ -1186,11 +1187,13 @@ function QuickEntryModal({ accounts, accountsLoaded, onClose, onSuccess }: {
             <label className="block text-xs text-warning mb-1.5 font-medium">
               DR (เดบิต) — {entryType === 'expense' ? 'ค่าใช้จ่ายอะไร?' : 'รับเงินที่ไหน?'}
             </label>
-            <select value={drAccountId} onChange={e => setDrAccountId(e.target.value)}
-              className="w-full px-3 py-2 bg-[var(--bg)] border border-[var(--border)] rounded-lg text-[var(--fg-1)] text-sm focus:outline-none focus:border-yellow-400">
-              <option value="">{!accountsLoaded ? 'กำลังโหลด...' : '— เลือกบัญชี —'}</option>
-              {drAccounts.map(a => <option key={a.id} value={a.id}>{a.code} – {a.name}</option>)}
-            </select>
+            <SearchableDropdown
+              value={drAccountId}
+              onChange={setDrAccountId}
+              options={drAccounts.map(a => ({ id: a.id, label: `${a.code} – ${a.name}`, searchText: `${a.code} ${a.name}` }))}
+              placeholder={!accountsLoaded ? 'กำลังโหลด...' : '— เลือกบัญชี —'}
+              className="w-full"
+            />
           </div>
 
           {/* Amount */}
@@ -1209,11 +1212,13 @@ function QuickEntryModal({ accounts, accountsLoaded, onClose, onSuccess }: {
             <label className="block text-xs text-[var(--primary)] mb-1.5 font-medium">
               CR (เครดิต) — {entryType === 'expense' ? 'จ่ายจากไหน?' : 'รายได้อะไร?'}
             </label>
-            <select value={crAccountId} onChange={e => setCrAccountId(e.target.value)}
-              className="w-full px-3 py-2 bg-[var(--bg)] border border-[var(--border)] rounded-lg text-[var(--fg-1)] text-sm focus:outline-none focus:border-phopy-indigo">
-              <option value="">{!accountsLoaded ? 'กำลังโหลด...' : '— เลือกบัญชี —'}</option>
-              {crAccounts.map(a => <option key={a.id} value={a.id}>{a.code} – {a.name}</option>)}
-            </select>
+            <SearchableDropdown
+              value={crAccountId}
+              onChange={setCrAccountId}
+              options={crAccounts.map(a => ({ id: a.id, label: `${a.code} – ${a.name}`, searchText: `${a.code} ${a.name}` }))}
+              placeholder={!accountsLoaded ? 'กำลังโหลด...' : '— เลือกบัญชี —'}
+              className="w-full"
+            />
           </div>
 
           {/* Preview */}
@@ -1313,25 +1318,29 @@ function CreateModal({ accounts, accountsLoaded, onClose, onSuccess }: {
   const debitLines = lines.map((l, i) => ({ ...l, i })).filter(l => l.side === 'debit')
   const creditLines = lines.map((l, i) => ({ ...l, i })).filter(l => l.side === 'credit')
 
+  const accountOptions = useMemo(() => {
+    const groupLabels: Record<string, string> = { ASSET: 'สินทรัพย์', LIABILITY: 'หนี้สิน', EQUITY: 'ทุน', REVENUE: 'รายได้', EXPENSE: 'ค่าใช้จ่าย' }
+    return ['ASSET', 'LIABILITY', 'EQUITY', 'REVENUE', 'EXPENSE'].flatMap(type =>
+      accounts.filter(a => a.type === type).map(a => ({
+        id: a.id,
+        label: `${a.code} – ${a.name}`,
+        searchText: `${a.code} ${a.name} ${groupLabels[type]}`,
+      }))
+    )
+  }, [accounts])
+
   const LineRow = ({ l, i }: { l: typeof lines[0] & { i: number }; i: number }) => (
     <div className="space-y-2 p-3 bg-[var(--bg)] rounded-lg relative">
       <button onClick={() => removeLine(l.i)} className="absolute top-2 right-2 p-1 text-[var(--fg-4)] hover:text-danger">
         <X className="w-3.5 h-3.5" />
       </button>
-      <select value={l.accountId} onChange={e => updateLine(l.i, 'accountId', e.target.value)}
-        className="w-full px-3 py-2 bg-[var(--surface)] border border-[var(--border)] rounded-lg text-[var(--fg-1)] text-sm focus:outline-none focus:border-phopy-indigo">
-        <option value="">{!accountsLoaded ? 'กำลังโหลด...' : '— เลือกบัญชี —'}</option>
-        {['ASSET', 'LIABILITY', 'EQUITY', 'REVENUE', 'EXPENSE'].map(type => {
-          const group = accounts.filter(a => a.type === type)
-          if (!group.length) return null
-          const label = { ASSET: 'สินทรัพย์', LIABILITY: 'หนี้สิน', EQUITY: 'ทุน', REVENUE: 'รายได้', EXPENSE: 'ค่าใช้จ่าย' }[type]!
-          return (
-            <optgroup key={type} label={label}>
-              {group.map(a => <option key={a.id} value={a.id}>{a.code} – {a.name}</option>)}
-            </optgroup>
-          )
-        })}
-      </select>
+      <SearchableDropdown
+        value={l.accountId}
+        onChange={val => updateLine(l.i, 'accountId', val)}
+        options={accountOptions}
+        placeholder={!accountsLoaded ? 'กำลังโหลด...' : '— เลือกบัญชี —'}
+        className="w-full"
+      />
       <div className="grid grid-cols-2 gap-2">
         <input placeholder="คำอธิบาย (optional)" value={l.description}
           onChange={e => updateLine(l.i, 'description', e.target.value)}

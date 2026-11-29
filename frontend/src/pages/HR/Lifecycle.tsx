@@ -9,6 +9,7 @@ import lifecycle, {
   AutoAction,
   FinalPay,
 } from '../../services/hrLifecycle.service'
+import { SearchableDropdown } from '../../components/common/SearchableDropdown'
 
 const KIND_LABEL: Record<ChecklistKind, string> = { ONBOARD: 'เข้างาน', OFFBOARD: 'ออกงาน' }
 const AUTO_LABEL: Record<string, string> = {
@@ -165,10 +166,18 @@ export default function Lifecycle() {
       {tab === 'employees' && (
         <div className="phopy-card p-4 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <select aria-label="เลือกพนักงาน" value={empId} onChange={(e) => setEmpId(e.target.value)} className={inputCls}>
-              <option value="">เลือกพนักงาน</option>
-              {employees.map((e) => <option key={e.id} value={e.id}>{e.code} {e.first_name} {e.last_name || ''}</option>)}
-            </select>
+            <SearchableDropdown
+              aria-label="เลือกพนักงาน"
+              value={empId}
+              onChange={setEmpId}
+              options={employees.map((e) => ({
+                id: e.id,
+                label: `${e.code} ${e.first_name} ${e.last_name || ''}`,
+                searchText: `${e.code} ${e.first_name} ${e.last_name || ''}`,
+              }))}
+              placeholder="เลือกพนักงาน"
+              className="w-full"
+            />
             <select aria-label="ประเภทเช็กลิสต์" value={kind} onChange={(e) => setKind(e.target.value as ChecklistKind)} className={inputCls}>
               <option value="ONBOARD">เข้างาน</option>
               <option value="OFFBOARD">ออกงาน</option>

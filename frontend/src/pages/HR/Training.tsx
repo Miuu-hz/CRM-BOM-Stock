@@ -22,6 +22,7 @@ import hrService, {
   Employee,
 } from '../../services/hr.service'
 import { PaymentAttachments } from '../../components/common/PaymentAttachments'
+import { SearchableDropdown } from '../../components/common/SearchableDropdown'
 
 type TabKey = 'courses' | 'records' | 'expiring'
 
@@ -522,19 +523,21 @@ export default function Training() {
                 <label htmlFor="filter-employee" className="block text-[11px] font-medium text-[var(--fg-3)] mb-1">
                   พนักงาน
                 </label>
-                <select
+                <SearchableDropdown
                   id="filter-employee"
                   value={filterEmployeeId}
-                  onChange={(e) => setFilterEmployeeId(e.target.value)}
-                  className="px-3 py-1.5 text-xs rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[var(--fg-1)] min-w-[160px]"
-                >
-                  <option value="">พนักงานทั้งหมด</option>
-                  {employees.map((emp) => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.code} - {emp.first_name} {emp.last_name || ''}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setFilterEmployeeId}
+                  options={[
+                    { id: '', label: 'พนักงานทั้งหมด' },
+                    ...employees.map((emp) => ({
+                      id: emp.id,
+                      label: `${emp.code} - ${emp.first_name} ${emp.last_name || ''}`,
+                      searchText: `${emp.code} ${emp.first_name} ${emp.last_name || ''}`,
+                    })),
+                  ]}
+                  clearable={false}
+                  className="min-w-[160px]"
+                />
               </div>
 
               <div>

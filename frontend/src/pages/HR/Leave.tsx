@@ -21,6 +21,7 @@ import hrService, {
   LeaveStatus,
 } from '../../services/hr.service'
 import OffsiteList from './OffsiteList'
+import { SearchableDropdown } from '../../components/common/SearchableDropdown'
 
 type TabKey = 'requests' | 'balances' | 'types' | 'holidays'
 
@@ -614,18 +615,18 @@ export default function Leave() {
           <div className="phopy-card p-4 flex flex-col sm:flex-row sm:items-center gap-4">
             <div className="flex-1">
               <label className="block text-xs font-medium text-[var(--fg-2)] mb-1">เลือกพนักงาน</label>
-              <select
+              <SearchableDropdown
+                aria-label="เลือกพนักงาน"
                 value={selectedBalanceEmpId}
-                onChange={(e) => setSelectedBalanceEmpId(e.target.value)}
-                className="w-full sm:w-80 px-3 py-2 text-sm rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[var(--fg-1)]"
-              >
-                <option value="">-- กรุณาเลือกพนักงาน --</option>
-                {employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.code} - {emp.first_name} {emp.last_name || ''}
-                  </option>
-                ))}
-              </select>
+                onChange={setSelectedBalanceEmpId}
+                options={employees.map((emp) => ({
+                  id: emp.id,
+                  label: `${emp.code} - ${emp.first_name} ${emp.last_name || ''}`,
+                  searchText: `${emp.code} ${emp.first_name} ${emp.last_name || ''}`,
+                }))}
+                placeholder="-- กรุณาเลือกพนักงาน --"
+                className="w-full sm:w-80"
+              />
             </div>
 
             <div>
@@ -916,19 +917,18 @@ export default function Leave() {
             <form onSubmit={handleSaveRequest} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-[var(--fg-2)] mb-1">พนักงาน *</label>
-                <select
-                  required
+                <SearchableDropdown
+                  aria-label="พนักงาน *"
                   value={reqEmpId}
-                  onChange={(e) => setReqEmpId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[var(--fg-1)]"
-                >
-                  <option value="">-- กรุณาเลือกพนักงาน --</option>
-                  {employees.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.code} - {e.first_name} {e.last_name || ''}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setReqEmpId}
+                  options={employees.map((e) => ({
+                    id: e.id,
+                    label: `${e.code} - ${e.first_name} ${e.last_name || ''}`,
+                    searchText: `${e.code} ${e.first_name} ${e.last_name || ''}`,
+                  }))}
+                  placeholder="-- กรุณาเลือกพนักงาน --"
+                  className="w-full"
+                />
               </div>
 
               <div>

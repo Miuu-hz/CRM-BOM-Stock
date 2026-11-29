@@ -239,8 +239,8 @@ describe('หน้าการลาและวันหยุด (Leave)', ()
     fireEvent.click(screen.getByRole('button', { name: /ยอดคงเหลือ/i }))
 
     // Select employee
-    const select = await screen.findByRole('combobox')
-    fireEvent.change(select, { target: { value: 'emp-1' } })
+    fireEvent.click(await screen.findByLabelText('เลือกพนักงาน'))
+    fireEvent.mouseDown(screen.getByRole('option', { name: /EMP-001/ }))
 
     // Verify balances loaded in table
     const balanceTable = await screen.findByRole('table')

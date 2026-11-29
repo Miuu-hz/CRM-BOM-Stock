@@ -57,7 +57,8 @@ describe('หน้าเอกสารพนักงาน', () => {
     await screen.findByText('ใบอนุญาต พ.ศ. 2569')
     fireEvent.click(screen.getByText('เอกสารพนักงาน'))
     fireEvent.click(screen.getByText('เพิ่มเอกสาร'))
-    fireEvent.change(screen.getByLabelText('พนักงาน'), { target: { value: 'e1' } })
+    fireEvent.click(screen.getByLabelText('พนักงาน'))
+    fireEvent.mouseDown(screen.getByRole('option', { name: /EMP-001/ }))
     fireEvent.change(screen.getByLabelText('ชื่อเอกสาร'), { target: { value: 'สัญญาจ้าง 2569' } })
     fireEvent.click(screen.getByText('บันทึก'))
     await waitFor(() => expect(svc.createDocument).toHaveBeenCalled())
@@ -74,7 +75,8 @@ describe('หน้าเอกสารพนักงาน', () => {
     expect(await screen.findByText('แม่แบบสัญญาจ้าง')).toBeTruthy()
 
     fireEvent.click(screen.getByText('สร้างเอกสาร'))
-    fireEvent.change(screen.getByLabelText('พนักงาน'), { target: { value: 'e1' } })
+    fireEvent.click(screen.getByLabelText('พนักงาน'))
+    fireEvent.mouseDown(screen.getByRole('option', { name: /EMP-001/ }))
 
     const dlBtn = screen.getByText('ดาวน์โหลด PDF')
     fireEvent.click(dlBtn)

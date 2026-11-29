@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import api from '../../services/api'
 import toast from 'react-hot-toast'
+import { SearchableDropdown } from '../../components/common/SearchableDropdown'
 
 // Types
 interface ApprovalSetting {
@@ -582,16 +583,13 @@ export default function ApprovalSettings() {
             <div className="grid grid-cols-2 gap-4 mb-4">
               <div>
                 <label className="block text-xs font-medium text-[var(--fg-3)] mb-1.5">{t('settings.approval.labels.user')}</label>
-                <select
+                <SearchableDropdown
                   value={permForm.user_id}
-                  onChange={e => setPermForm(f => ({ ...f, user_id: e.target.value }))}
-                  className="w-full bg-[var(--surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm text-[var(--fg-1)] focus:outline-none focus:border-[var(--primary)]"
-                >
-                  <option value="">{t('settings.approval.placeholders.selectUser')}</option>
-                  {users.map(u => (
-                    <option key={u.id} value={u.id}>{u.name} ({u.role})</option>
-                  ))}
-                </select>
+                  onChange={val => setPermForm(f => ({ ...f, user_id: val }))}
+                  options={users.map(u => ({ id: u.id, label: `${u.name} (${u.role})`, searchText: `${u.name} ${u.role}` }))}
+                  placeholder={t('settings.approval.placeholders.selectUser')}
+                  className="w-full"
+                />
               </div>
               <div>
                 <label className="block text-xs font-medium text-[var(--fg-3)] mb-1.5">{t('settings.approval.labels.module')}</label>

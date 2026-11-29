@@ -6,6 +6,7 @@ import api from '../services/api'
 import toast from 'react-hot-toast'
 import { useModalClose } from '../hooks/useModalClose'
 import { unitLabel } from '../hooks/useUnits'
+import { SearchableDropdown } from '../components/common/SearchableDropdown'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface CheckItem {
@@ -543,18 +544,20 @@ function CreateInspectionModal({ checklists, onClose, onCreated }: {
               </div>
               <div>
                 <label className="text-sm text-[var(--fg-3)] mb-1 block">{t('qc.linkWorkOrder')}</label>
-                <select value={form.work_order_id} onChange={e => {
-                  const woId = e.target.value
-                  const wo = workOrders.find(w => w.id === woId)
-                  setForm(f => ({
-                    ...f, work_order_id: woId,
-                    product_name: wo ? wo.product_name : f.product_name,
-                    work_order_ref: wo ? wo.wo_number : f.work_order_ref,
-                  }))
-                }} className="phopy-input w-full">
-                  <option value="">-- {t('qc.linkWorkOrderNone')} --</option>
-                  {workOrders.map(w => <option key={w.id} value={w.id}>{w.wo_number} — {w.product_name}</option>)}
-                </select>
+                <SearchableDropdown
+                  value={form.work_order_id}
+                  onChange={woId => {
+                    const wo = workOrders.find(w => w.id === woId)
+                    setForm(f => ({
+                      ...f, work_order_id: woId,
+                      product_name: wo ? wo.product_name : f.product_name,
+                      work_order_ref: wo ? wo.wo_number : f.work_order_ref,
+                    }))
+                  }}
+                  options={workOrders.map(w => ({ id: w.id, label: `${w.wo_number} — ${w.product_name}`, searchText: `${w.wo_number} ${w.product_name}` }))}
+                  placeholder={`-- ${t('qc.linkWorkOrderNone')} --`}
+                  className="w-full"
+                />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>

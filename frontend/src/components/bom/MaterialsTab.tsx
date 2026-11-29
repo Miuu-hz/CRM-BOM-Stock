@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import materialsService, { Material, MaterialStats, CreateMaterialInput, MaterialCategory } from '../../services/materials'
 import { unitLabel } from '../../hooks/useUnits'
+import { SearchableDropdown } from '../common/SearchableDropdown'
 
 function MaterialsTab({ open }: { open?: { id: string; name?: string } | null } = {}) {
   const { t } = useTranslation()
@@ -464,19 +465,14 @@ function MaterialModal({
               </div>
               <div>
                 <label className="block text-sm text-[var(--fg-3)] mb-1">{t('bom.materialsTab.modal.labels.category')} *</label>
-                <select
+                <SearchableDropdown
                   value={formData.categoryId}
-                  onChange={(e) => handleCategoryChange(e.target.value)}
-                  className="phopy-input w-full"
-                  disabled={isEdit} // ห้ามเปลี่ยน category ตอน edit เพราะจะทำให้ unit เปลี่ยน
-                >
-                  <option value="">{t('bom.materialsTab.modal.placeholders.selectCategory')}</option>
-                  {categories.map((cat) => (
-                    <option key={cat.id} value={cat.id}>
-                      {cat.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={handleCategoryChange}
+                  options={categories.map((cat) => ({ id: cat.id, label: cat.name }))}
+                  placeholder={t('bom.materialsTab.modal.placeholders.selectCategory')}
+                  disabled={isEdit}
+                  className="w-full"
+                />
               </div>
             </div>
 

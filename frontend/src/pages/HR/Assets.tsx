@@ -22,6 +22,7 @@ import hrAssetService, {
 } from '../../services/hrAsset.service'
 import hrService, { Employee } from '../../services/hr.service'
 import { PaymentAttachments } from '../../components/common/PaymentAttachments'
+import { SearchableDropdown } from '../../components/common/SearchableDropdown'
 
 const todayStr = () => new Date().toISOString().slice(0, 10)
 
@@ -618,19 +619,18 @@ export default function Assets() {
                 <label className="block text-xs font-semibold text-[var(--fg-2)] mb-1">
                   พนักงานผู้ยืม <span className="text-red-500">*</span>
                 </label>
-                <select
-                  required
+                <SearchableDropdown
                   value={loanEmployeeId}
-                  onChange={(e) => setLoanEmployeeId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[var(--fg-1)] focus:outline-none focus:ring-1 focus:ring-blue-500"
-                >
-                  <option value="">-- เลือกพนักงาน --</option>
-                  {employees.map((emp) => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.code} - {emp.first_name} {emp.last_name || ''}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setLoanEmployeeId}
+                  aria-label="พนักงานผู้ยืม"
+                  options={employees.map((emp) => ({
+                    id: emp.id,
+                    label: `${emp.code} - ${emp.first_name} ${emp.last_name || ''}`,
+                    searchText: `${emp.code} ${emp.first_name} ${emp.last_name || ''}`,
+                  }))}
+                  placeholder="-- เลือกพนักงาน --"
+                  className="w-full"
+                />
               </div>
 
               <div>

@@ -7,6 +7,7 @@ import {
 import toast from 'react-hot-toast'
 import materialsService, { MaterialCategory } from '../../services/materials'
 import { UNIT_LABELS } from '../../hooks/useUnits'
+import { SearchableDropdown } from '../../components/common/SearchableDropdown'
 
 const ul = (u: string) => UNIT_LABELS[u] ? `${u} (${UNIT_LABELS[u]})` : u
 
@@ -275,16 +276,13 @@ export default function MaterialCategories() {
                   </div>
                   <div>
                     <label className="block text-xs text-[var(--fg-3)] mb-1.5">{t('settings.materialCategories.modal.unitLabel')}</label>
-                    <select
+                    <SearchableDropdown
                       value={defaultUnit}
-                      onChange={e => setDefaultUnit(e.target.value)}
-                      className="phopy-input w-full"
-                    >
-                      <option value="">{t('settings.materialCategories.modal.unitPlaceholder')}</option>
-                      {VALID_UNITS.map(u => (
-                        <option key={u} value={u}>{ul(u)}</option>
-                      ))}
-                    </select>
+                      onChange={setDefaultUnit}
+                      options={VALID_UNITS.map(u => ({ id: u, label: ul(u), searchText: `${u} ${UNIT_LABELS[u] || ''}` }))}
+                      placeholder={t('settings.materialCategories.modal.unitPlaceholder')}
+                      className="w-full"
+                    />
                   </div>
                 </div>
 

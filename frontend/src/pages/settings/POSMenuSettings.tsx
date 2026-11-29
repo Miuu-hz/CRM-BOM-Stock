@@ -25,6 +25,7 @@ import { useModalClose } from '../../hooks/useModalClose'
 import posService from '../../services/pos.service'
 import api from '../../services/api'
 import { unitLabel } from '../../hooks/useUnits'
+import { SearchableDropdown } from '../../components/common/SearchableDropdown'
 
 // ==================== Types ====================
 
@@ -258,16 +259,16 @@ export default function POSMenuSettings() {
               />
             </div>
 
-            <select
+            <SearchableDropdown
               value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
-              className="px-4 py-2 bg-[var(--surface)] border border-[var(--border)] rounded-lg text-[var(--fg-1)] focus:outline-none focus:border-phopy-indigo"
-            >
-              <option value="all">{t('settings.posMenu.allCategories')}</option>
-              {categories.map(cat => (
-                <option key={cat.id} value={cat.id}>{cat.name}</option>
-              ))}
-            </select>
+              onChange={setSelectedCategory}
+              options={[
+                { id: 'all', label: t('settings.posMenu.allCategories') },
+                ...categories.map(cat => ({ id: cat.id, label: cat.name })),
+              ]}
+              clearable={false}
+              className="min-w-[180px]"
+            />
 
             <motion.button
               whileHover={{ scale: 1.02 }}
@@ -766,16 +767,13 @@ function MenuModal({ isOpen, onClose, menu, categories, onSaved }: MenuModalProp
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm text-[var(--fg-3)] mb-1">{t('settings.posMenu.menuModal.categoryLabel')}</label>
-                  <select
+                  <SearchableDropdown
                     value={formData.category_id}
-                    onChange={(e) => setFormData({ ...formData, category_id: e.target.value })}
-                    className="w-full px-3 py-2 bg-[var(--bg)] border border-[var(--border)] rounded-lg text-[var(--fg-1)] focus:outline-none focus:border-phopy-indigo"
-                  >
-                    <option value="">{t('settings.posMenu.menuModal.selectCategory')}</option>
-                    {categories.map(cat => (
-                      <option key={cat.id} value={cat.id}>{cat.name}</option>
-                    ))}
-                  </select>
+                    onChange={(val) => setFormData({ ...formData, category_id: val })}
+                    options={categories.map(cat => ({ id: cat.id, label: cat.name }))}
+                    placeholder={t('settings.posMenu.menuModal.selectCategory')}
+                    className="w-full"
+                  />
                 </div>
 
                 <div>
@@ -785,20 +783,17 @@ function MenuModal({ isOpen, onClose, menu, categories, onSaved }: MenuModalProp
                       <span className="text-[var(--primary)] ml-1">{t('settings.posMenu.menuModal.bomAvailable', { count: boms.length })}</span>
                     )}
                   </label>
-                  <select
+                  <SearchableDropdown
                     value={formData.bom_id}
-                    onChange={(e) => setFormData({ ...formData, bom_id: e.target.value })}
-                    className="w-full px-3 py-2 bg-[var(--bg)] border border-[var(--border)] rounded-lg text-[var(--fg-1)] focus:outline-none focus:border-phopy-indigo"
-                  >
-                    <option value="">
-                      {boms.length === 0 ? t('settings.posMenu.menuModal.noBom') : t('settings.posMenu.menuModal.selectBom')}
-                    </option>
-                    {boms.map(bom => (
-                      <option key={bom.id} value={bom.id}>
-                        {t('settings.posMenu.menuModal.versionLabel')} {bom.version} {bom.status !== 'ACTIVE' ? `(${bom.status})` : ''}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setFormData({ ...formData, bom_id: val })}
+                    options={boms.map(bom => ({
+                      id: bom.id,
+                      label: `${t('settings.posMenu.menuModal.versionLabel')} ${bom.version} ${bom.status !== 'ACTIVE' ? `(${bom.status})` : ''}`,
+                      searchText: `${bom.version} ${bom.status}`,
+                    }))}
+                    placeholder={boms.length === 0 ? t('settings.posMenu.menuModal.noBom') : t('settings.posMenu.menuModal.selectBom')}
+                    className="w-full"
+                  />
                   {formData.bom_id && (
                     <p className="text-xs text-success mt-1">
                       <Check className="w-3.5 h-3.5 inline" /> {t('settings.posMenu.menuModal.bomLinked')}

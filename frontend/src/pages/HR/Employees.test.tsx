@@ -176,19 +176,15 @@ describe('หน้าทะเบียนพนักงาน (Employees)', (
     render(<Employees />)
     fireEvent.click(await screen.findByTitle('แก้ไข'))
 
-    const select = (await screen.findByLabelText('บัญชีผู้ใช้ ERP ที่ผูก')) as HTMLSelectElement
-    expect(select).toBeTruthy()
+    const trigger = await screen.findByLabelText('บัญชีผู้ใช้ ERP ที่ผูก')
+    expect(trigger).toBeTruthy()
+    expect(trigger.textContent).toContain('นาย Linked Line (LINE อย่างเดียว)')
 
-    const optionValues = Array.from(select.options).map((opt) => opt.value)
-    expect(optionValues).toContain('u-active-erp')
-    expect(optionValues).toContain('u-linked-line')
-    expect(optionValues).not.toContain('u-inactive-erp')
-    expect(optionValues).not.toContain('u-other-line')
-
-    expect(screen.getByText('นาย Active ERP — active@erp.com')).toBeTruthy()
-    expect(screen.getByText('นาย Linked Line (LINE อย่างเดียว)')).toBeTruthy()
-    expect(screen.queryByText(/Inactive ERP/)).toBeNull()
-    expect(screen.queryByText(/Other Line/)).toBeNull()
+    fireEvent.click(trigger)
+    expect(screen.getByRole('option', { name: 'นาย Active ERP — active@erp.com' })).toBeTruthy()
+    expect(screen.getByRole('option', { name: 'นาย Linked Line (LINE อย่างเดียว)' })).toBeTruthy()
+    expect(screen.queryByRole('option', { name: /Inactive ERP/ })).toBeNull()
+    expect(screen.queryByRole('option', { name: /Other Line/ })).toBeNull()
   })
 
   it('choosing another account and submitting calls updateEmployee with that user_id', async () => {
@@ -214,8 +210,9 @@ describe('หน้าทะเบียนพนักงาน (Employees)', (
     render(<Employees />)
     fireEvent.click(await screen.findByTitle('แก้ไข'))
 
-    const select = (await screen.findByLabelText('บัญชีผู้ใช้ ERP ที่ผูก')) as HTMLSelectElement
-    fireEvent.change(select, { target: { value: 'u-active-erp' } })
+    const trigger = await screen.findByLabelText('บัญชีผู้ใช้ ERP ที่ผูก')
+    fireEvent.click(trigger)
+    fireEvent.mouseDown(screen.getByRole('option', { name: 'นาย Active ERP — active@erp.com' }))
     fireEvent.click(screen.getByRole('button', { name: 'บันทึก' }))
 
     await waitFor(() => {

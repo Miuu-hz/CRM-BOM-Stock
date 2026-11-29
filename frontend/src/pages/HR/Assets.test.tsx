@@ -254,8 +254,8 @@ describe('หน้าทรัพย์สินที่ให้ยืม (As
     expect(screen.getByText(/AST-001 — MacBook Pro 14"/)).toBeTruthy()
 
     // Select employee emp-2
-    const empSelect = screen.getByRole('combobox')
-    fireEvent.change(empSelect, { target: { value: 'emp-2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'พนักงานผู้ยืม' }))
+    fireEvent.mouseDown(screen.getByRole('option', { name: /EMP-002/ }))
 
     // Change note
     const noteInput = screen.getByPlaceholderText(/วัตถุประสงค์ในการยืม/)

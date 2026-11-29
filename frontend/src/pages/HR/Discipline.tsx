@@ -24,6 +24,7 @@ import hrDisciplineService, {
   WorkRuleInput,
 } from '../../services/hrDiscipline.service'
 import { PaymentAttachments } from '../../components/common/PaymentAttachments'
+import { SearchableDropdown } from '../../components/common/SearchableDropdown'
 
 type TabKey = 'records' | 'rules'
 
@@ -535,18 +536,20 @@ export default function Discipline() {
                 />
               </div>
 
-              <select
+              <SearchableDropdown
                 value={filterEmployeeId}
-                onChange={(e) => setFilterEmployeeId(e.target.value)}
-                className="px-3 py-1.5 text-xs rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[var(--fg-1)]"
-              >
-                <option value="">พนักงานทั้งหมด</option>
-                {employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.code} - {emp.first_name} {emp.last_name || ''}
-                  </option>
-                ))}
-              </select>
+                onChange={setFilterEmployeeId}
+                options={[
+                  { id: '', label: 'พนักงานทั้งหมด' },
+                  ...employees.map((emp) => ({
+                    id: emp.id,
+                    label: `${emp.code} - ${emp.first_name} ${emp.last_name || ''}`,
+                    searchText: `${emp.code} ${emp.first_name} ${emp.last_name || ''}`,
+                  })),
+                ]}
+                clearable={false}
+                className="min-w-[200px]"
+              />
 
               <select
                 value={filterActive}
@@ -819,20 +822,18 @@ export default function Discipline() {
                 <label htmlFor="create-emp" className="block text-xs font-medium text-[var(--fg-2)] mb-1">
                   พนักงาน *
                 </label>
-                <select
+                <SearchableDropdown
                   id="create-emp"
-                  required
                   value={formEmployeeId}
-                  onChange={(e) => setFormEmployeeId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[var(--fg-1)]"
-                >
-                  <option value="">-- เลือกพนักงาน --</option>
-                  {employees.map((emp) => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.code} - {emp.first_name} {emp.last_name || ''}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setFormEmployeeId}
+                  options={employees.map((emp) => ({
+                    id: emp.id,
+                    label: `${emp.code} - ${emp.first_name} ${emp.last_name || ''}`,
+                    searchText: `${emp.code} ${emp.first_name} ${emp.last_name || ''}`,
+                  }))}
+                  placeholder="-- เลือกพนักงาน --"
+                  className="w-full"
+                />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

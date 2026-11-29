@@ -1169,19 +1169,13 @@ function CreateMaterialModal({ isOpen, onClose, onSuccess }: CreateMaterialModal
                 </div>
                 <div>
                   <label className="block text-sm text-[var(--fg-3)] mb-1">{t('bomModal.createMaterial.labels.category')} *</label>
-                  <select
+                  <SearchableDropdown
                     value={formData.categoryId}
-                    onChange={(e) => handleCategoryChange(e.target.value)}
-                    className="phopy-input w-full text-sm"
-                    required
-                  >
-                    <option value="">{t('bomModal.createMaterial.placeholders.selectCategory')}</option>
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={handleCategoryChange}
+                    options={categories.map((c) => ({ id: c.id, label: c.name }))}
+                    placeholder={t('bomModal.createMaterial.placeholders.selectCategory')}
+                    className="w-full"
+                  />
                 </div>
               </div>
 

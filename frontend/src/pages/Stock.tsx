@@ -3552,30 +3552,24 @@ function AddStockModal({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs text-[var(--fg-3)] mb-1">หน่วยฐาน</label>
-                  <select
+                  <SearchableDropdown
                     value={formData.baseUnit || ''}
-                    onChange={(e) => changeBaseUnit(e.target.value)}
-                    className="phopy-input w-full"
-                  >
-                    <option value="">— ยังไม่ได้เลือก —</option>
-                    {availableUnits.map((u) => (
-                      <option key={u.value} value={u.value}>{u.label} ({u.value})</option>
-                    ))}
-                  </select>
+                    onChange={changeBaseUnit}
+                    options={availableUnits.map((u) => ({ id: u.value, label: `${u.label} (${u.value})`, searchText: `${u.label} ${u.value}` }))}
+                    placeholder="— ยังไม่ได้เลือก —"
+                    className="w-full"
+                  />
                   <p className="text-[10px] text-[var(--fg-4)] mt-1">เช่น ขวด, pcs, g, ml</p>
                 </div>
                 <div>
                   <label className="block text-xs text-[var(--fg-3)] mb-1">หน่วยบรรจุ</label>
-                  <select
+                  <SearchableDropdown
                     value={formData.displayUnit || ''}
-                    onChange={(e) => changeDisplayUnit(e.target.value)}
-                    className="phopy-input w-full"
-                  >
-                    <option value="">— ยังไม่ได้เลือก —</option>
-                    {availableUnits.map((u) => (
-                      <option key={u.value} value={u.value}>{u.label} ({u.value})</option>
-                    ))}
-                  </select>
+                    onChange={changeDisplayUnit}
+                    options={availableUnits.map((u) => ({ id: u.value, label: `${u.label} (${u.value})`, searchText: `${u.label} ${u.value}` }))}
+                    placeholder="— ยังไม่ได้เลือก —"
+                    className="w-full"
+                  />
                   <p className="text-[10px] text-[var(--fg-4)] mt-1">เช่น ลัง, กล่อง, ถุง</p>
                 </div>
               </div>

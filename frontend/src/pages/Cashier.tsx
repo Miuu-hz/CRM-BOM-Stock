@@ -18,6 +18,7 @@ import { accountsApi } from '../services/accounting'
 import api from '../services/api'
 import companySettingsService, { getCachedCompanySettings } from '../services/companySettings.service'
 import TableBoard from '../components/cashier/TableBoard'
+import { SearchableDropdown } from '../components/common/SearchableDropdown'
 
 // ==================== Types ====================
 
@@ -3843,11 +3844,13 @@ function CashMovementModal({ shift, onClose, onDone }: {
         </div>
 
         <label className="block text-sm text-[var(--fg-3)] mb-1.5">บัญชี</label>
-        <select value={accountId} onChange={e => setAccountId(e.target.value)}
-          className="w-full px-3 py-2.5 bg-[var(--bg)] border border-[var(--border)] rounded-lg text-[var(--fg-1)] text-sm focus:outline-none focus:border-phopy-indigo mb-3">
-          <option value="">เลือกบัญชี</option>
-          {accounts.map(a => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
-        </select>
+        <SearchableDropdown
+          value={accountId}
+          onChange={setAccountId}
+          options={accounts.map(a => ({ id: a.id, label: `${a.code} — ${a.name}`, searchText: `${a.code} ${a.name}` }))}
+          placeholder="เลือกบัญชี"
+          className="w-full mb-3"
+        />
 
         <label className="block text-sm text-[var(--fg-3)] mb-1.5">เหตุผล</label>
         <input type="text" required aria-required="true" value={reason} onChange={e => setReason(e.target.value)} placeholder="เช่น ซื้อวัตถุดิบเพิ่ม, เงินทอนไม่พอ"

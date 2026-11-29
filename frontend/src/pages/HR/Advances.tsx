@@ -10,6 +10,7 @@ import hrService, {
   Employee,
 } from '../../services/hr.service'
 import { accountsApi, Account } from '../../services/accounting'
+import { SearchableDropdown } from '../../components/common/SearchableDropdown'
 
 type FilterStatus = 'ALL' | 'PENDING' | 'APPROVED' | 'ACTIVE' | 'CLOSED' | 'REJECTED_CANCELLED'
 
@@ -447,19 +448,21 @@ export default function Advances() {
 
         {/* Employee filter */}
         <div className="flex items-center gap-2">
-          <select
-            value={filterEmployeeId}
-            onChange={(e) => setFilterEmployeeId(e.target.value)}
+          <SearchableDropdown
             aria-label="กรองตามพนักงาน"
-            className="px-3 py-1.5 text-xs rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[var(--fg-1)]"
-          >
-            <option value="">พนักงานทุกคน</option>
-            {employees.map((emp) => (
-              <option key={emp.id} value={emp.id}>
-                {emp.code} - {emp.first_name} {emp.last_name || ''}
-              </option>
-            ))}
-          </select>
+            value={filterEmployeeId}
+            onChange={setFilterEmployeeId}
+            options={[
+              { id: '', label: 'พนักงานทุกคน' },
+              ...employees.map((emp) => ({
+                id: emp.id,
+                label: `${emp.code} - ${emp.first_name} ${emp.last_name || ''}`,
+                searchText: `${emp.code} ${emp.first_name} ${emp.last_name || ''}`,
+              })),
+            ]}
+            clearable={false}
+            className="min-w-[200px]"
+          />
         </div>
       </div>
 
@@ -602,20 +605,18 @@ export default function Advances() {
                 <label htmlFor="create-advance-employee" className="block text-xs font-medium text-[var(--fg-2)] mb-1">
                   พนักงาน *
                 </label>
-                <select
+                <SearchableDropdown
                   id="create-advance-employee"
-                  required
                   value={newEmpId}
-                  onChange={(e) => setNewEmpId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[var(--fg-1)]"
-                >
-                  <option value="">-- เลือกพนักงาน --</option>
-                  {employees.map((emp) => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.code} - {emp.first_name} {emp.last_name || ''}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setNewEmpId}
+                  options={employees.map((emp) => ({
+                    id: emp.id,
+                    label: `${emp.code} - ${emp.first_name} ${emp.last_name || ''}`,
+                    searchText: `${emp.code} ${emp.first_name} ${emp.last_name || ''}`,
+                  }))}
+                  placeholder="-- เลือกพนักงาน --"
+                  className="w-full"
+                />
               </div>
 
               <div>
@@ -843,20 +844,18 @@ export default function Advances() {
                 <label htmlFor="disburse-account" className="block text-xs font-medium text-[var(--fg-2)] mb-1">
                   บัญชีจ่ายเงิน (เงินสด / เงินฝากธนาคาร - สินทรัพย์) *
                 </label>
-                <select
+                <SearchableDropdown
                   id="disburse-account"
-                  required
                   value={payAccountId}
-                  onChange={(e) => setPayAccountId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[var(--fg-1)]"
-                >
-                  <option value="">-- เลือกบัญชีสินทรัพย์ --</option>
-                  {assetAccounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.code} - {acc.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setPayAccountId}
+                  options={assetAccounts.map((acc) => ({
+                    id: acc.id,
+                    label: `${acc.code} - ${acc.name}`,
+                    searchText: `${acc.code} ${acc.name}`,
+                  }))}
+                  placeholder="-- เลือกบัญชีสินทรัพย์ --"
+                  className="w-full"
+                />
               </div>
 
               <div className="pt-3 border-t border-[var(--border)] flex justify-end gap-2">
@@ -1175,20 +1174,18 @@ export default function Advances() {
                 <label htmlFor="repay-account" className="block text-xs font-medium text-[var(--fg-2)] mb-1">
                   บัญชีรับเงิน (เงินสด / เงินฝากธนาคาร - สินทรัพย์) *
                 </label>
-                <select
+                <SearchableDropdown
                   id="repay-account"
-                  required
                   value={repayPayAccountId}
-                  onChange={(e) => setRepayPayAccountId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[var(--fg-1)]"
-                >
-                  <option value="">-- เลือกบัญชีสินทรัพย์ --</option>
-                  {assetAccounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.code} - {acc.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setRepayPayAccountId}
+                  options={assetAccounts.map((acc) => ({
+                    id: acc.id,
+                    label: `${acc.code} - ${acc.name}`,
+                    searchText: `${acc.code} ${acc.name}`,
+                  }))}
+                  placeholder="-- เลือกบัญชีสินทรัพย์ --"
+                  className="w-full"
+                />
               </div>
 
               <p className="text-[11px] text-[var(--fg-3)]">

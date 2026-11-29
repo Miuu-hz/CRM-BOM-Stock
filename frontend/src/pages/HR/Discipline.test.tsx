@@ -270,8 +270,8 @@ describe('Discipline Page Component', () => {
     expect(await screen.findByRole('heading', { name: 'บันทึกวินัยใหม่' })).toBeTruthy()
 
     // Select employee "emp-1"
-    const empSelect = screen.getByLabelText(/พนักงาน \*/)
-    fireEvent.change(empSelect, { target: { value: 'emp-1' } })
+    fireEvent.click(screen.getByLabelText(/พนักงาน \*/))
+    fireEvent.mouseDown(screen.getByRole('option', { name: /EMP-001/ }))
 
     // Set category
     const catInput = screen.getByLabelText(/หมวดหมู่ความผิด \*/)
