@@ -29,10 +29,28 @@ import { useTranslation } from 'react-i18next'
 import searchService from '../../services/search'
 import api from '../../services/api'
 import { canManageCollections, type CollectionItem, type CollectionsResponse } from '../../services/sales.service'
+import approvalService, { decidedBy, type ApprovalRequest, type ApprovalStatus } from '../../services/approval.service'
+import { canViewMenu } from '../../config/menuPermissions'
 import { useAuth } from '../../contexts/AuthContext'
 import { useTheme } from '../../contexts/ThemeContext'
 import { useLanguage } from '../../contexts/LanguageContext'
 import { SourceDocModal } from '../accounting/SourceDocModal'
+
+const DECIDED_STATUSES = new Set<ApprovalStatus>(['APPROVED', 'EXECUTED', 'REJECTED'])
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000
+
+function decisionTimeMs(req: ApprovalRequest): number {
+  return Date.parse(req.updated_at || decidedBy(req).at || '') || 0
+}
+
+function readSeenAt(key: string | null): string | null {
+  if (!key) return null
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
 
 const SEARCH_ROUTE: Record<string, string> = {
   customer: '/crm', order: '/crm', supplier: '/crm',
@@ -68,11 +86,44 @@ function Header({ onMenuClick }: HeaderProps) {
   const [collections, setCollections] = useState<CollectionItem[]>([])
   const [collectionBadge, setCollectionBadge] = useState(0)
   const [collectionsLoading, setCollectionsLoading] = useState(false)
+  const [pendingApprovals, setPendingApprovals] = useState<ApprovalRequest[]>([])
+  const [myRequests, setMyRequests] = useState<ApprovalRequest[]>([])
+  const seenStorageKey = user?.id ? `bell-seen-approvals-${user.id}` : null
+  const [approvalsSeenAt, setApprovalsSeenAt] = useState<string | null>(() => readSeenAt(seenStorageKey))
   const [sourceDocModal, setSourceDocModal] = useState<{ kind: string; refId: string; title: string } | null>(null)
   const searchRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const notifRef = useRef<HTMLDivElement>(null)
   const canSeeCollections = canManageCollections(user?.role)
+
+  useEffect(() => {
+    setApprovalsSeenAt(readSeenAt(seenStorageKey))
+  }, [seenStorageKey])
+
+  const fetchApprovals = useCallback(async () => {
+    if (!user?.id) {
+      setPendingApprovals([])
+      setMyRequests([])
+      return
+    }
+    try {
+      const [pending, mine] = await Promise.all([
+        approvalService.getPending(),
+        approvalService.getMyRequests(),
+      ])
+      setPendingApprovals(pending)
+      setMyRequests(mine)
+    } catch {
+      setPendingApprovals([])
+      setMyRequests([])
+    }
+  }, [user?.id])
+
+  useEffect(() => {
+    fetchApprovals()
+    const timer = setInterval(fetchApprovals, 60_000)
+    return () => clearInterval(timer)
+  }, [fetchApprovals])
 
   const fetchCollections = useCallback(async () => {
     if (!canSeeCollections) return
@@ -249,6 +300,19 @@ function Header({ onMenuClick }: HeaderProps) {
   ]
   const flatItems = sectionConfig.flatMap(s => s.items || [])
 
+  const cutoffMs = Date.now() - SEVEN_DAYS_MS
+  const pendingShown = [...pendingApprovals]
+    .sort((a, b) => (Date.parse(b.created_at || '') || 0) - (Date.parse(a.created_at || '') || 0))
+    .slice(0, 10)
+  const recentDecided = myRequests
+    .filter(r => DECIDED_STATUSES.has(r.status) && decisionTimeMs(r) >= cutoffMs)
+    .sort((a, b) => decisionTimeMs(b) - decisionTimeMs(a))
+  const decidedShown = recentDecided.slice(0, 10)
+  const lastSeenMs = approvalsSeenAt ? (Date.parse(approvalsSeenAt) || 0) : 0
+  const unseenDecidedCount = recentDecided.filter(r => decisionTimeMs(r) > lastSeenMs).length
+  const totalBadge = (canSeeCollections ? collectionBadge : 0) + pendingApprovals.length + unseenDecidedCount
+  const canOpenApprovals = canViewMenu(user?.role, '/approvals', user?.departments)
+
   return (
     <>
     <header className="phopy-header px-2 sm:px-6 py-3 sticky top-0 z-40 h-16 transition-colors">
@@ -357,19 +421,31 @@ function Header({ onMenuClick }: HeaderProps) {
               onClick={() => {
                 const next = !showNotifications
                 setShowNotifications(next)
-                if (next && canSeeCollections) fetchCollections()
+                if (next) {
+                  const nowIso = new Date().toISOString()
+                  setApprovalsSeenAt(nowIso)
+                  if (seenStorageKey) {
+                    try {
+                      localStorage.setItem(seenStorageKey, nowIso)
+                    } catch {
+                      // ignore storage errors
+                    }
+                  }
+                  fetchApprovals()
+                  if (canSeeCollections) fetchCollections()
+                }
               }}
               className="relative p-2.5 rounded-full hover:bg-[var(--surface-2)] transition-colors group min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer"
               aria-label={t('header.notifications')}
               aria-expanded={showNotifications}
             >
               <Bell className="w-5 h-5 text-[var(--fg-3)] group-hover:text-[var(--primary)] transition-colors" />
-              {canSeeCollections && collectionBadge > 0 && (
+              {totalBadge > 0 && (
                 <span
                   data-testid="bell-badge"
                   className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-danger text-white text-[10px] font-bold flex items-center justify-center leading-none"
                 >
-                  {collectionBadge > 99 ? '99+' : collectionBadge}
+                  {totalBadge > 99 ? '99+' : totalBadge}
                 </span>
               )}
             </motion.button>
@@ -379,6 +455,8 @@ function Header({ onMenuClick }: HeaderProps) {
                   ? collections.filter(it => it.days_left !== null && it.days_left <= 3)
                     .sort((a, b) => Math.abs(a.days_left as number) - Math.abs(b.days_left as number)).slice(0, 20)
                   : []
+                const hasAnyItems = pendingShown.length > 0 || decidedShown.length > 0 || dueItems.length > 0
+                const totalCount = pendingApprovals.length + recentDecided.length + dueItems.length
                 return (
                   <motion.div
                     initial={{ opacity: 0, y: -8, scale: 0.97 }}
@@ -389,65 +467,180 @@ function Header({ onMenuClick }: HeaderProps) {
                   >
                     <div className="px-4 py-3 border-b border-[var(--border)] flex items-center justify-between">
                       <span className="text-sm font-semibold text-[var(--fg-1)]">
-                        {canSeeCollections ? t('header.collectionsTitle') : t('header.notifications')}
+                        {t('header.notifications')}
                       </span>
                       <span className="text-xs text-[var(--fg-4)]">
-                        {canSeeCollections ? t('header.collectionsCount', { count: dueItems.length }) : t('header.allNotifications')}
+                        {hasAnyItems ? t('header.collectionsCount', { count: totalCount }) : t('header.allNotifications')}
                       </span>
                     </div>
-                    {!canSeeCollections ? (
+                    {collectionsLoading && !hasAnyItems ? (
+                      <div className="py-10 flex flex-col items-center justify-center gap-2">
+                        <Loader2 className="w-6 h-6 text-[var(--primary)] animate-spin" />
+                      </div>
+                    ) : !hasAnyItems ? (
                       <div className="py-10 flex flex-col items-center justify-center gap-2">
                         <Bell className="w-8 h-8 text-[var(--fg-4)]" />
                         <p className="text-sm text-[var(--fg-3)]">{t('header.noNotifications')}</p>
                       </div>
-                    ) : collectionsLoading && dueItems.length === 0 ? (
-                      <div className="py-10 flex flex-col items-center justify-center gap-2">
-                        <Loader2 className="w-6 h-6 text-[var(--primary)] animate-spin" />
-                      </div>
-                    ) : dueItems.length === 0 ? (
-                      <div className="py-10 flex flex-col items-center justify-center gap-2">
-                        <Bell className="w-8 h-8 text-[var(--fg-4)]" />
-                        <p className="text-sm text-[var(--fg-3)]">{t('header.collectionsEmpty')}</p>
-                      </div>
                     ) : (
-                      <div className="max-h-[65vh] overflow-y-auto divide-y divide-[var(--border)]/60">
-                        {dueItems.map((item) => {
-                          const d = item.days_left as number
-                          const daysText = d < 0
-                            ? t('header.collectionsOverdue', { days: Math.abs(d) })
-                            : d === 0
-                              ? t('header.collectionsDueToday')
-                              : t('header.collectionsDueSoon', { days: d })
-                          const daysTone = d < 0
-                            ? 'text-danger bg-[var(--danger-soft)]'
-                            : d === 0
-                              ? 'text-danger bg-[var(--danger-soft)]'
-                              : 'text-warning bg-[var(--warning-soft)]'
-                          return (
-                            <button
-                              key={`${item.kind}-${item.id}`}
-                              type="button"
-                              onClick={() => {
-                                setShowNotifications(false)
-                                navigate(`/crm?customer=${encodeURIComponent(item.customer_id)}&tab=collections`)
-                              }}
-                              className="w-full text-left px-4 py-3 hover:bg-[var(--surface-2)] transition-colors flex items-start justify-between gap-3 cursor-pointer"
-                            >
-                              <div className="min-w-0 flex-1">
-                                <p className="font-mono text-xs font-semibold text-[var(--primary)] truncate">{item.number}</p>
-                                <p className="text-sm text-[var(--fg-1)] truncate">{item.customer_name}</p>
-                              </div>
-                              <div className="text-right shrink-0 space-y-1">
-                                <p className="text-sm font-semibold text-[var(--fg-1)] tabular-nums">
-                                  ฿{Number(item.amount || 0).toLocaleString('th-TH', { maximumFractionDigits: 2 })}
-                                </p>
-                                <span className={`inline-block text-[11px] font-medium px-2 py-0.5 rounded-full ${daysTone}`}>
-                                  {daysText}
-                                </span>
-                              </div>
-                            </button>
-                          )
-                        })}
+                      <div className="max-h-[65vh] overflow-y-auto">
+                        {pendingShown.length > 0 && (
+                          <div>
+                            <div className="px-4 py-2 bg-[var(--surface-2)]/60 border-b border-[var(--border)]/60 flex items-center justify-between">
+                              <span className="text-xs font-semibold text-[var(--fg-2)]">
+                                {t('header.approvalsPendingTitle')}
+                              </span>
+                              <span className="text-xs text-[var(--fg-4)]">{pendingApprovals.length}</span>
+                            </div>
+                            <div className="divide-y divide-[var(--border)]/60">
+                              {pendingShown.map((req) => {
+                                const rowBody = (
+                                  <>
+                                    <div className="min-w-0 flex-1">
+                                      <p className="font-mono text-xs font-semibold text-[var(--primary)] truncate">{req.request_number}</p>
+                                      <p className="text-sm text-[var(--fg-1)] truncate">{req.description || req.module_type}</p>
+                                    </div>
+                                    {Number(req.amount) > 0 && (
+                                      <div className="text-right shrink-0">
+                                        <p className="text-sm font-semibold text-[var(--fg-1)] tabular-nums">
+                                          ฿{Number(req.amount).toLocaleString('th-TH', { maximumFractionDigits: 2 })}
+                                        </p>
+                                      </div>
+                                    )}
+                                  </>
+                                )
+                                return canOpenApprovals ? (
+                                  <button
+                                    key={req.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setShowNotifications(false)
+                                      navigate('/approvals')
+                                    }}
+                                    className="w-full text-left px-4 py-3 hover:bg-[var(--surface-2)] transition-colors flex items-start justify-between gap-3 cursor-pointer"
+                                  >
+                                    {rowBody}
+                                  </button>
+                                ) : (
+                                  <div
+                                    key={req.id}
+                                    className="w-full text-left px-4 py-3 flex items-start justify-between gap-3"
+                                  >
+                                    {rowBody}
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {decidedShown.length > 0 && (
+                          <div>
+                            <div className="px-4 py-2 bg-[var(--surface-2)]/60 border-b border-[var(--border)]/60 flex items-center justify-between">
+                              <span className="text-xs font-semibold text-[var(--fg-2)]">
+                                {t('header.approvalsDecidedTitle')}
+                              </span>
+                              <span className="text-xs text-[var(--fg-4)]">{recentDecided.length}</span>
+                            </div>
+                            <div className="divide-y divide-[var(--border)]/60">
+                              {decidedShown.map((req) => {
+                                const isRejected = req.status === 'REJECTED'
+                                const rowBody = (
+                                  <>
+                                    <div className="min-w-0 flex-1">
+                                      <p className="font-mono text-xs font-semibold text-[var(--primary)] truncate">{req.request_number}</p>
+                                      <p className="text-sm text-[var(--fg-1)] truncate">{req.description || req.module_type}</p>
+                                    </div>
+                                    <div className="text-right shrink-0 space-y-1">
+                                      {Number(req.amount) > 0 && (
+                                        <p className="text-sm font-semibold text-[var(--fg-1)] tabular-nums">
+                                          ฿{Number(req.amount).toLocaleString('th-TH', { maximumFractionDigits: 2 })}
+                                        </p>
+                                      )}
+                                      <span
+                                        className={`inline-block text-[11px] font-medium px-2 py-0.5 rounded-full ${
+                                          isRejected ? 'text-danger bg-[var(--danger-soft)]' : 'text-success bg-[var(--success-soft)]'
+                                        }`}
+                                      >
+                                        {isRejected ? t('header.approvalRejected') : t('header.approvalApproved')}
+                                      </span>
+                                    </div>
+                                  </>
+                                )
+                                return canOpenApprovals ? (
+                                  <button
+                                    key={req.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setShowNotifications(false)
+                                      navigate('/approvals', { state: { tab: 'mine' } })
+                                    }}
+                                    className="w-full text-left px-4 py-3 hover:bg-[var(--surface-2)] transition-colors flex items-start justify-between gap-3 cursor-pointer"
+                                  >
+                                    {rowBody}
+                                  </button>
+                                ) : (
+                                  <div
+                                    key={req.id}
+                                    className="w-full text-left px-4 py-3 flex items-start justify-between gap-3"
+                                  >
+                                    {rowBody}
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {canSeeCollections && dueItems.length > 0 && (
+                          <div>
+                            <div className="px-4 py-2 bg-[var(--surface-2)]/60 border-b border-[var(--border)]/60 flex items-center justify-between">
+                              <span className="text-xs font-semibold text-[var(--fg-2)]">
+                                {t('header.collectionsTitle')}
+                              </span>
+                              <span className="text-xs text-[var(--fg-4)]">{dueItems.length}</span>
+                            </div>
+                            <div className="divide-y divide-[var(--border)]/60">
+                              {dueItems.map((item) => {
+                                const d = item.days_left as number
+                                const daysText = d < 0
+                                  ? t('header.collectionsOverdue', { days: Math.abs(d) })
+                                  : d === 0
+                                    ? t('header.collectionsDueToday')
+                                    : t('header.collectionsDueSoon', { days: d })
+                                const daysTone = d < 0
+                                  ? 'text-danger bg-[var(--danger-soft)]'
+                                  : d === 0
+                                    ? 'text-danger bg-[var(--danger-soft)]'
+                                    : 'text-warning bg-[var(--warning-soft)]'
+                                return (
+                                  <button
+                                    key={`${item.kind}-${item.id}`}
+                                    type="button"
+                                    onClick={() => {
+                                      setShowNotifications(false)
+                                      navigate(`/crm?customer=${encodeURIComponent(item.customer_id)}&tab=collections`)
+                                    }}
+                                    className="w-full text-left px-4 py-3 hover:bg-[var(--surface-2)] transition-colors flex items-start justify-between gap-3 cursor-pointer"
+                                  >
+                                    <div className="min-w-0 flex-1">
+                                      <p className="font-mono text-xs font-semibold text-[var(--primary)] truncate">{item.number}</p>
+                                      <p className="text-sm text-[var(--fg-1)] truncate">{item.customer_name}</p>
+                                    </div>
+                                    <div className="text-right shrink-0 space-y-1">
+                                      <p className="text-sm font-semibold text-[var(--fg-1)] tabular-nums">
+                                        ฿{Number(item.amount || 0).toLocaleString('th-TH', { maximumFractionDigits: 2 })}
+                                      </p>
+                                      <span className={`inline-block text-[11px] font-medium px-2 py-0.5 rounded-full ${daysTone}`}>
+                                        {daysText}
+                                      </span>
+                                    </div>
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </motion.div>

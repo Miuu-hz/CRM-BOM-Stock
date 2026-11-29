@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { useLocation } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   ShieldCheck, Clock, CheckCircle2, XCircle, AlertCircle,
@@ -559,9 +560,15 @@ function RequestRow({ req, index, clickable, onOpen, showActions, actionLoading,
 }
 
 const HISTORY_LIMIT = 20
+const VALID_TABS: readonly Tab[] = ['pending', 'mine', 'history']
 
 export default function ApprovalInbox() {
-  const [tab, setTab] = useState<Tab>('pending')
+  const location = useLocation()
+  const rawTab = (location.state as { tab?: unknown } | null)?.tab
+  const initialTab: Tab = typeof rawTab === 'string' && (VALID_TABS as readonly string[]).includes(rawTab)
+    ? (rawTab as Tab)
+    : 'pending'
+  const [tab, setTab] = useState<Tab>(initialTab)
   const [pendingList, setPendingList] = useState<ApprovalRequest[]>([])
   const [myList, setMyList] = useState<ApprovalRequest[]>([])
   const [loading, setLoading] = useState(true)

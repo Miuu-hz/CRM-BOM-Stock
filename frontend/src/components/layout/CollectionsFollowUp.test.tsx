@@ -150,11 +150,17 @@ describe('Header collections bell', () => {
   })
 
   it('caps badge at 99+ and hides badge when count is 0', async () => {
-    mockApi.get.mockResolvedValueOnce({
-      data: {
-        success: true,
-        data: { items: [], summary: { overdue: { count: 60, amount: 0 }, today: { count: 50, amount: 0 }, soon: { count: 0, amount: 0 } } },
-      },
+    let collectionsSummary = { overdue: { count: 60, amount: 0 }, today: { count: 50, amount: 0 }, soon: { count: 0, amount: 0 } }
+    mockApi.get.mockImplementation((url: string) => {
+      if (url === '/sales/collections') {
+        return Promise.resolve({
+          data: {
+            success: true,
+            data: { items: [], summary: collectionsSummary },
+          },
+        })
+      }
+      return Promise.resolve({ data: { data: [] } })
     })
 
     const { unmount } = render(
@@ -165,29 +171,28 @@ describe('Header collections bell', () => {
     expect((await screen.findByTestId('bell-badge')).textContent).toBe('99+')
     unmount()
 
-    mockApi.get.mockResolvedValueOnce({
-      data: {
-        success: true,
-        data: { items: [], summary: { overdue: { count: 0, amount: 0 }, today: { count: 0, amount: 0 }, soon: { count: 0, amount: 0 } } },
-      },
-    })
+    collectionsSummary = { overdue: { count: 0, amount: 0 }, today: { count: 0, amount: 0 }, soon: { count: 0, amount: 0 } }
     render(
       <MemoryRouter>
         <Header onMenuClick={vi.fn()} />
       </MemoryRouter>
     )
-    await waitFor(() => expect(mockApi.get).toHaveBeenCalledTimes(2))
+    await waitFor(() => {
+      const collectionsCalls = mockApi.get.mock.calls.filter(([url]) => url === '/sales/collections')
+      expect(collectionsCalls).toHaveLength(2)
+    })
     expect(screen.queryByTestId('bell-badge')).toBeNull()
   })
 
   it('does not fetch collections or show badge for non-allowed role USER', () => {
     mockRole = 'USER'
+    mockApi.get.mockResolvedValue({ data: { data: [] } })
     render(
       <MemoryRouter>
         <Header onMenuClick={vi.fn()} />
       </MemoryRouter>
     )
-    expect(mockApi.get).not.toHaveBeenCalled()
+    expect(mockApi.get).not.toHaveBeenCalledWith('/sales/collections')
     expect(screen.queryByTestId('bell-badge')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'การแจ้งเตือน' }))
