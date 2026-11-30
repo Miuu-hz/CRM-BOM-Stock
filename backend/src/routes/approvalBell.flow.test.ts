@@ -34,6 +34,13 @@ function seedStockItem(tenantId: string, quantity = 100) {
   return id
 }
 
+function grantStockAdjustApprover(tenantId: string, userId: string) {
+  db.prepare(`
+    INSERT INTO user_approval_permissions (id, tenant_id, user_id, module_type, can_approve, can_approve_unlimited, approval_limit, can_bypass)
+    VALUES (?, ?, ?, 'stock_adjust', 1, 0, 5000, 0)
+  `).run(generateId(), tenantId, userId)
+}
+
 function cleanupTenant(tenantId: string) {
   db.prepare(
     'DELETE FROM journal_lines WHERE journal_entry_id IN (SELECT id FROM journal_entries WHERE tenant_id = ?)'
@@ -47,6 +54,7 @@ function cleanupTenant(tenantId: string) {
     'approval_logs',
     'approval_requests',
     'approval_settings',
+    'user_approval_permissions',
     'document_sequences',
     'users',
   ]
@@ -246,5 +254,65 @@ describe('Approval bell end-to-end API flow', () => {
     const req2Final = (requesterMyFinal.body.data as any[]).find((r) => r.id === req2.id)
     expect(req1Final.status).toBe(req1Approved.status)
     expect(req2Final.status).toBe('REJECTED')
+  })
+
+  it('hides a non-admin approver own PENDING request from /pending while showing it to other approvers and ADMIN', async () => {
+    // Do not assign STOCK/CEO/IT/CTO departments so rbac.service.ts:can does not grant stock approve bypass
+    const admin = createTestUser({ role: 'ADMIN' })
+    const manager1 = createTestUser({ role: 'MANAGER', tenantId: admin.tenantId })
+    const manager2 = createTestUser({ role: 'MANAGER', tenantId: admin.tenantId })
+
+    tenantIds.push(admin.tenantId)
+    openStockApproval(admin.tenantId, 'MANAGER')
+    grantStockAdjustApprover(admin.tenantId, manager1.userId)
+    grantStockAdjustApprover(admin.tenantId, manager2.userId)
+    const itemId = seedStockItem(admin.tenantId, 100)
+
+    // Note: ADMIN's own request via POST /api/stock/movement is skipped because gateOrCreate (approvalGate.service.ts) auto-approves ADMIN.
+    const createRes = await request(app)
+      .post('/api/stock/movement')
+      .set('Authorization', `Bearer ${manager1.token}`)
+      .send({
+        stockItemId: itemId,
+        type: 'ADJUST',
+        quantity: 20,
+        unit: 'ชิ้น',
+        notes: 'ผู้จัดการขอปรับสต็อก',
+      })
+
+    expect(createRes.status).toBe(202)
+    expect(createRes.body.pending_approval).toBe(true)
+    expect(createRes.body.request_number).toBeTruthy()
+    const requestNumber = createRes.body.request_number
+
+    const manager1Pending = await request(app)
+      .get('/api/approval/pending')
+      .set('Authorization', `Bearer ${manager1.token}`)
+    expect(manager1Pending.status).toBe(200)
+    expect((manager1Pending.body.data as any[]).some((r) => r.request_number === requestNumber)).toBe(false)
+
+    const manager1My = await request(app)
+      .get('/api/approval/my-requests')
+      .set('Authorization', `Bearer ${manager1.token}`)
+    expect(manager1My.status).toBe(200)
+    const myReq = (manager1My.body.data as any[]).find((r) => r.request_number === requestNumber)
+    expect(myReq).toBeTruthy()
+    expect(myReq.status).toBe('PENDING')
+
+    const manager2Pending = await request(app)
+      .get('/api/approval/pending')
+      .set('Authorization', `Bearer ${manager2.token}`)
+    expect(manager2Pending.status).toBe(200)
+    const m2Req = (manager2Pending.body.data as any[]).find((r) => r.request_number === requestNumber)
+    expect(m2Req).toBeTruthy()
+    expect(m2Req.status).toBe('PENDING')
+
+    const adminPending = await request(app)
+      .get('/api/approval/pending')
+      .set('Authorization', `Bearer ${admin.token}`)
+    expect(adminPending.status).toBe(200)
+    const adminReq = (adminPending.body.data as any[]).find((r) => r.request_number === requestNumber)
+    expect(adminReq).toBeTruthy()
+    expect(adminReq.status).toBe('PENDING')
   })
 })

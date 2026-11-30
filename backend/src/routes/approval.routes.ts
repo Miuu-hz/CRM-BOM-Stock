@@ -313,7 +313,10 @@ router.get('/pending', async (req: Request, res: Response) => {
     `).all(tenantId, ...(isBlanketApprover ? [] : queryModules)) as any[]
 
     // หมวดลา/แลกกะ: ไม่มีสิทธิ์รวม → เห็นเฉพาะของลูกทีมแผนกตรง
+    // Non-admin/master/owner cannot self-approve, so hide their own PENDING requests from /pending
+    const isSelfApprovalAllowed = ['ADMIN', 'MASTER', 'OWNER'].includes(req.user!.role)
     const requests = rows.filter(r =>
+      (isSelfApprovalAllowed || r.requester_id !== userId) &&
       (r.module_type !== 'leave' || hasLeavePerm || isLeaveManagerFor(tenantId, userId, r.reference_id)) &&
       (r.module_type !== 'shift_swap' || hasSwapPerm || isLeaveManagerFor(tenantId, userId, r.reference_id, 'shift_swap')) &&
       (r.module_type !== 'offsite' || hasOffsitePerm || isLeaveManagerFor(tenantId, userId, r.reference_id, 'offsite')))
