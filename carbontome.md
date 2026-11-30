@@ -2255,3 +2255,32 @@ tsc ผ่าน · backend 1615 / frontend 421 เทสต์ผ่าน · G
 - MGR-TEST (Testshop) ตั้งเป็น MANAGER แผนก SALES+STOCK บนข้อมูลจริง (เจ้าของอนุมัติ) · อนุมัติลา/แลกกะ/นอกสถานที่ของทีมทดสอบได้ ไม่รวมเบิกล่วงหน้าและของตัวเอง
 - ตรวจ: tsc, backend 1698 เทสต์ · ยังไม่ได้ลองบน LINE จริง
 - rollback: `backups/pre-demo-alias-2026-11-24.db.gz` + `/scratch/pre-demo-alias-dist/` + `git reset --hard 56a9316`
+
+---
+
+## 📅 Session Log — 28 พ.ย. 2026 (ใช้งานรถยนต์จบในแชท LINE + กลุ่ม HR "รถยนต์" + ไอคอนผูก LINE) — ✅ deploy แล้ว `b124136` `37a157d` `308eb3d`
+
+ผู้คุม Claude Code · ผู้สั่งการ agy Neon High (car-cmd) · คนเขียน Hydrogen High (car-w1 backend, car-w2 frontend) · เริ่มใช้กับ หจก.เอฟแอนด์บี เบดดิ้ง (`tenant_msqy2xbn`)
+
+- พนักงานเปิด/แวะ/ปิดทริปได้ในแชท LINE ทั้งหมด ไม่ลิงก์ออกไป `/hr/me/trips` แล้ว (ลบโค้ดหน้านั้น) · สถานะแชทเก็บใน `line_pending_tasks` type `car_trip` อายุ 15 นาที · เลขไมล์ 6 หลักเช็คก่อนเส้นทาง OTP
+- ตั้งค่ารถในเว็บ: กลุ่มเมนู HR ใหม่ "รถยนต์" (`/hr/trips`, `/hr/vehicles` ใช้ `CarTrips.tsx` เดิม) · หน้าพนักงาน HR แสดง "ผูก LINE แล้ว"
+- เพิ่มรถ `ยก5260 ขอนแก่น` ให้ tenant_msqy2xbn ตรงในฐานข้อมูลจริง (เจ้าของสั่ง)
+- `37a157d`: ระยะทางถนนใช้ OSRM สาธารณะแทน Google Routes (`roadRoute.service.ts`, env `OSRM_URL`, ปิดในเทสต์) · consent v1.1 ให้พนักงานกดยอมรับใหม่ · ไม่ต้องใช้ `GOOGLE_ROUTES_API_KEY` แล้ว · ลิงก์ดูแผนที่ของผู้จัดการยังเปิด Google Maps (ไม่ใช้ key)
+- `308eb3d`: ปุ่ม "แวะจุด/ส่งตำแหน่ง" ในเมนู `staff_car` = `line.me/R/nv/location` · ส่งตำแหน่งตอนมีทริปเปิด = จุดแวะ · ตอนเลือกรถแสดงทะเบียนรถส่วนตัว 3 คันล่าสุดของตัวเอง (จาก `hr_car_trips`, ไม่เปลี่ยน schema)
+- ตรวจ: tsc ผ่าน · backend ผ่านทั้งหมดยกเว้น `sales.defaultPrice.test.ts` ที่ตกมาก่อนแล้ว (UNIT_NOT_CONVERTIBLE vs UNIT_PRICE_REQUIRED) · frontend 455 · ทริปจริงครั้งแรก 28 พ.ย. 13:59
+- rollback: `backups/pre-car-inchat-2026-11-28.db.gz` + `/scratch/pre-car-inchat-dist/` (`b124136`) · `/scratch/pre-osrm-dist` (`37a157d`) · `/scratch/pre-stop-dist` + `git reset --hard 37a157d` (`308eb3d`)
+
+---
+
+## 📅 Session Log — 29–30 พ.ย. 2026 (แจ้งเตือนอนุมัติบนกระดิ่งเฮดเดอร์) — ✅ deploy แล้ว `ec0573f` `5c7162c` `cc0190e`
+
+ผู้คุม Claude Code · ผู้สั่งการ agy Neon High (bell-cmd) · คนเขียน Hydrogen (bell-w1/w2/w3 ผ่านรอบแรกทุกงาน) · รีวิวไม่รู้บริบท Argon (bell-rv) = LGTM
+
+- `ec0573f` (frontend อย่างเดียว): กระดิ่งใน `Header.tsx` เปิดให้ทุก role · หัวข้อ "รอคุณอนุมัติ" จาก `GET /approval/pending` (ตัวเดียวกับ badge เมนูข้าง) · "ผลคำขอของคุณ" จาก `GET /approval/my-requests` เฉพาะ APPROVED/EXECUTED/REJECTED ภายใน 7 วัน · ติดตามบิลคงเดิม
+- ตัวเลขบนกระดิ่ง = ติดตามบิล + รออนุมัติ + ผลคำขอที่ยังไม่เปิดดู (`localStorage` `bell-seen-approvals-<userId>`, เปิดกระดิ่ง = เห็นแล้ว, จำต่อเครื่อง) · ดึงใหม่ทุก 60 วิ และตอนเปิดกระดิ่ง
+- แถวกดไป `/approvals` ได้เฉพาะคนที่ `canViewMenu('/approvals')` (USER กดไม่ได้) · `ApprovalInbox` รับ `location.state.tab` (`mine` จากแถวผลคำขอ)
+- `5c7162c`: เทสต์ทั้งเส้นทาง `approvalBell.flow.test.ts` (ขอปรับสต็อก → เห็นใน /pending ของผู้อนุมัติ, แผนกอื่น/บริษัทอื่นไม่เห็น → อนุมัติ/ตีกลับ, `updated_at` ISO `Z` → ตัดสินซ้ำถูกปฏิเสธ) · mock LINE
+- `cc0190e` (backend): `/pending` ไม่ส่งคำขอของตัวเองให้ผู้อนุมัติที่ไม่ใช่ ADMIN/MASTER/OWNER (เดิม `handleDecision` ห้ามอนุมัติของตัวเองแต่ยังโชว์ → ตัวเลขค้าง) · ADMIN/MASTER/OWNER ยังเห็นของตัวเอง
+- ตรวจ: tsc ผ่าน · frontend 460 · backend 1762 ผ่าน (ตกแค่ `sales.defaultPrice` ตัวเดิม) · ยังไม่ได้ลองล็อกอินจริง
+- รายงานไว้ยังไม่แก้: `isBlanketApprover` ใน /pending ไม่รวม OWNER · `/my-requests` ไม่มี LIMIT · เทสต์อนุมัติเดิมบางไฟล์ไม่ mock LINE
+- rollback: `/scratch/pre-bell-dist/frontend` (`ec0573f`) · `/scratch/pre-selfpending-dist/backend` + `git reset --hard c8797b9` + `pm2 restart crm-backend` (`cc0190e`) · push GitHub `ui` แล้ว

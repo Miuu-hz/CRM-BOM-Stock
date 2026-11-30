@@ -6,6 +6,38 @@ MCP tools เชื่อมตรงกับ DB — ทุก tool ที่ c
 
 ---
 
+## 🗺️ โครงสร้างโปรเจกต์ (อ่านก่อนแก้โค้ด)
+
+ระบบ multi-tenant (หลายบริษัทในฐานข้อมูลเดียว) · ใช้งานจริงที่ Proxmox CT 100 `/opt/crm` (pm2 `crm-backend`, port 5000)
+
+| ส่วน | ที่อยู่ | หมายเหตุ |
+|---|---|---|
+| Backend | `backend/src/` | Express + TypeScript + better-sqlite3 (sync) · เริ่มที่ `index.ts` (mount `/api/*` ~130 จุด) |
+| Routes | `backend/src/routes/` (+ `routes/sales/`) | ไฟล์เทสต์ `*.test.ts` วางคู่กับ route |
+| Services | `backend/src/services/` | logic ที่ใช้ร่วม: `approvalGate.service.ts` (`gateOrCreate` สร้างคำขออนุมัติ), `rbac.service.ts` (`can()`), `line-bot.service.ts` |
+| สิทธิ์/ล็อกอิน | `backend/src/middleware/auth.middleware.ts` | `tenantId` มาจาก JWT เสมอ — ทุก query ต้องกรอง `tenant_id` · role/departments โหลดใหม่ทุก request |
+| ฐานข้อมูล | `backend/src/db/` | `schema.ts` + `migrations.ts` รันอัตโนมัติตอน start (ไม่มีขั้น migrate แยก) · ไฟล์จริง `backend/dev.db` (หรือ `SQLITE_DB_PATH`, ดู `connection.ts`) · ข้อมูลส่วนบุคคลลูกค้าออนไลน์อยู่ `pii.db` แยก (`piiConnection.ts`) · `backend/prisma/` และ `db/prisma.ts` เป็นของเก่า ไม่มีโค้ดไหน import — ห้ามเขียน query ใหม่ด้วย Prisma |
+| MCP (AI เชื่อม ERP) | `backend/src/mcp/` | `server.ts` + `tools/` |
+| Frontend | `frontend/src/` | React + Vite + Tailwind · หน้าใน `pages/`, ส่วนประกอบใน `components/`, เรียก API ผ่าน `services/` |
+| สิทธิ์เมนู | `frontend/src/config/menuPermissions.ts` | `canViewMenu(role, path, departments)` |
+| ภาษา | `frontend/src/i18n/locales/{th,en}/translation.json` | ข้อความหน้าจอเป็นไทย ต้องเพิ่ม key ทั้งสองภาษา |
+| เอกสาร | `carbontome.md` (Session Log ทุกงาน), `docs/` (`contracts/` = สัญญางานรายฟีเจอร์, `approval-system-summary.md`, `purchase-flow-analysis.md`) | |
+
+**ทดสอบ** (vitest, backend ใช้ `backend/test.db` แยกจากข้อมูลจริง):
+```bash
+cd backend && node_modules/.bin/tsc --noEmit -p . && npm test            # หรือ npm test -- src/routes/x.test.ts
+cd frontend && node_modules/.bin/tsc --noEmit -p . && npm test
+```
+ห้ามรันเทสต์ใน `/opt/crm` — ก๊อปไปรันใน `/scratch/` · เทสต์ที่แตะ LINE ต้อง `vi.spyOn(lineBotService, ...)` กันส่งข้อความจริง
+
+**Deploy** (หลังเจ้าของอนุมัติเท่านั้น):
+1. สำรอง dist ไป `/scratch/pre-<งาน>-dist/` และถ้ามี migration ให้สำรอง DB ไป `backend/backups/` (สูงสุด 3 ไฟล์)
+2. `cd backend && npm run build` และ/หรือ `cd frontend && npm run build` (Express เสิร์ฟ `frontend/dist` เอง)
+3. แก้ backend → `pm2 restart crm-backend` · แก้แค่ frontend ไม่ต้องรีสตาร์ท
+4. บันทึก Session Log ใน `carbontome.md` พร้อมวิธี rollback
+
+---
+
 ## 🛑 กฎเหล็กการทำงาน (Strict Rules for AI Agents & Developers)
 
 ### 1. 🚫 ห้ามวางไฟล์ใดๆ ใน /root เด็ดขาด (Strict No-Junk in /root)
