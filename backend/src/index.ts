@@ -173,6 +173,7 @@ import phopyBoardRoutes from './routes/phopy-board.routes'
 import userRoutes from './routes/user.routes'
 import passwordRoutes from './routes/password.routes'
 import kanbanSsoRoutes from './routes/kanban-sso.routes'
+import kanbanDataRoutes from './routes/kanban-data.routes'
 
 
 import cookieParser from 'cookie-parser'
@@ -660,6 +661,7 @@ app.use('/api/backup', backupRoutes)
 app.use('/api/phopy-board', phopyBoardRoutes)
 app.use('/api/users', userRoutes)
 app.use('/api/kanban', kanbanSsoRoutes)
+app.use('/api/kanban-data', kanbanDataRoutes)   // Phopy Kanban server-to-server, own JWT (no user session)
 
 
 app.use('/api/qc', qcRoutes)
