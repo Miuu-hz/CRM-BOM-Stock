@@ -2284,3 +2284,11 @@ tsc ผ่าน · backend 1615 / frontend 421 เทสต์ผ่าน · G
 - ตรวจ: tsc ผ่าน · frontend 460 · backend 1762 ผ่าน (ตกแค่ `sales.defaultPrice` ตัวเดิม) · ยังไม่ได้ลองล็อกอินจริง
 - รายงานไว้ยังไม่แก้: `isBlanketApprover` ใน /pending ไม่รวม OWNER · `/my-requests` ไม่มี LIMIT · เทสต์อนุมัติเดิมบางไฟล์ไม่ mock LINE
 - rollback: `/scratch/pre-bell-dist/frontend` (`ec0573f`) · `/scratch/pre-selfpending-dist/backend` + `git reset --hard c8797b9` + `pm2 restart crm-backend` (`cc0190e`) · push GitHub `ui` แล้ว
+
+## 2026-12-04 — Sales Phase 1: เลขที่ PO ลูกค้าบน SO (188490a) + commit งานค้าง financials (82b9b93)
+- ทำอะไร: sales_orders.customer_po_number (≤50), POST/PUT draft รับ customerPoNumber, PUT /sales/sales-orders/:id/customer-po แก้ได้ทุกสถานะยกเว้น CANCELLED, โชว์/ค้นหา/แก้ inline ในหน้าขาย, พิมพ์บน SO/DO/INV/RC, i18n th/en
+- 82b9b93 = งาน PUT /:id/financials ของ session ก่อน ที่ build ขึ้นระบบไว้ตั้งแต่ 2026-12-02 แต่ไม่เคย commit
+- เทสต์: tsc BE/FE ผ่าน, sales 205/205, frontend 460/460 · ล้มที่มีอยู่ก่อนแล้ว: mcp/tools/sales.defaultPrice.test.ts (UNIT_NOT_CONVERTIBLE vs UNIT_PRICE_REQUIRED)
+- Rollback: cp -r /scratch/pre-sales-p1-dist/{backend,frontend} กลับเป็น dist แล้ว pm2 restart crm-backend · คอลัมน์ใหม่ปล่อยไว้ได้ (nullable) · DB ก่อน deploy: backend/backups/dev.db.pre-sales-p1-1796364657762.db
+- ⚠️ ตอน prune backups ลบ phopy-db/pii 2026-11-26 และ 11-29 ทิ้งพลาด (ไม่มีสำเนา Drive) — prune ต่อชนิดเท่านั้น
+- ต่อไป: Phase 2 (ตัดสต็อกตอนยืนยัน DO + ยอดจอง + INV ต่อ DO) / Phase 3 (รับชำระล่วงหน้า 2108) — สัญญาอยู่ระหว่างร่าง
