@@ -9,6 +9,7 @@ import { deductStockForSO, createDeliveryOrderForSO, soStockAlreadyDeducted, fin
 import { gateOrCreate, recordAutoAction, CreateRequestArgs } from '../../services/approvalGate.service'
 import { gateSalesCancel, pendingCancelBody, assertSalesOrderCancellable, cancelSalesOrderNow, SalesCancelError } from '../../services/salesCancel.service'
 import { calcVat } from '../../utils/vat'
+import { findActiveInvoiceForSO } from '../../services/salesBilling.service'
 import { resolveVatInclusive, vatRateError } from '../../utils/vatSettings'
 import { evaluateSalesOrderStock, planSalesOrderProduction, produceForSalesOrder } from '../../services/salesOrderProduction.service'
 import { WorkOrderTransitionError } from '../../services/workOrderTransition.service'
@@ -615,6 +616,162 @@ router.post('/:id/delivery-order', async (req: Request, res: Response) => {
   } catch (error) {
     console.error('Create delivery order for SO error:', error)
     res.status(500).json({ success: false, message: 'Failed to create delivery order' })
+  }
+})
+
+
+// PUT update VAT / prices on a confirmed+ sales order (ADMIN/MASTER/OWNER only, blocked if active invoice exists)
+router.put('/:id/financials', requireRole('ADMIN', 'MASTER', 'OWNER'), async (req: Request, res: Response) => {
+  try {
+    const tenantId = req.user!.tenantId
+    const { taxRate, vatInclusive, discountAmount, extraChargeAmount, extraChargeLabel, items, reason } = req.body || {}
+
+    const existing = db.prepare('SELECT * FROM sales_orders WHERE id = ? AND tenant_id = ?').get(req.params.id, tenantId) as any
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Sales order not found' })
+    }
+    if (existing.status === 'CANCELLED' || existing.status === 'PENDING_APPROVAL') {
+      return res.status(400).json({
+        success: false,
+        message: `คำสั่งขายสถานะ ${existing.status} แก้ไข VAT/ราคาไม่ได้`,
+      })
+    }
+
+    const activeInv = findActiveInvoiceForSO(tenantId, existing.id)
+    if (activeInv) {
+      return res.status(400).json({
+        success: false,
+        code: 'ACTIVE_INVOICE_EXISTS',
+        message: `แก้ไขไม่ได้ — คำสั่งขาย ${existing.so_number} มีใบแจ้งหนี้ ${activeInv.invoice_number} (${activeInv.status}) อยู่ กรุณายกเลิกใบแจ้งหนี้ก่อน`,
+      })
+    }
+
+    const vatErr = vatRateError(tenantId, taxRate)
+    if (vatErr) {
+      return res.status(400).json({ success: false, message: vatErr })
+    }
+    const nextTaxRate = taxRate !== undefined ? Number(taxRate) : Number(existing.tax_rate || 0)
+    if (nextTaxRate > 0 && !isVatRegistered(tenantId)) {
+      return res.status(400).json({
+        success: false,
+        code: 'VAT_NOT_REGISTERED',
+        message: 'กิจการยังไม่จดทะเบียน VAT — ขายแบบมี VAT ไม่ได้ (เปลี่ยนได้ที่ ตั้งค่า > ข้อมูลบริษัท)',
+      })
+    }
+    const nextInclusive = vatInclusive !== undefined
+      ? resolveVatInclusive(tenantId, vatInclusive)
+      : (existing.vat_inclusive === 1 ? 1 : 0)
+
+    const nextDiscount = discountAmount !== undefined ? Number(discountAmount) : Number(existing.discount_amount || 0)
+    const nextExtraCharge = extraChargeAmount !== undefined ? Number(extraChargeAmount) : Number(existing.extra_charge_amount || 0)
+    if (!Number.isFinite(nextDiscount) || nextDiscount < 0 || !Number.isFinite(nextExtraCharge) || nextExtraCharge < 0) {
+      return res.status(400).json({ success: false, message: 'ส่วนลดและค่าใช้จ่ายเพิ่มเติมต้องไม่ติดลบ' })
+    }
+    const nextExtraLabel = nextExtraCharge > 0
+      ? (extraChargeLabel ?? existing.extra_charge_label ?? 'ค่าขนส่ง')
+      : null
+
+    const existingItems = db.prepare('SELECT * FROM sales_order_items WHERE sales_order_id = ? AND tenant_id = ?').all(existing.id, tenantId) as any[]
+    const itemPatchMap = new Map<string, { unitPrice: number; discountPercent: number }>()
+    if (items !== undefined) {
+      if (!Array.isArray(items)) {
+        return res.status(400).json({ success: false, message: 'รูปแบบรายการสินค้าไม่ถูกต้อง' })
+      }
+      const existingIds = new Set(existingItems.map(it => it.id))
+      for (const patch of items) {
+        if (!patch?.id || !existingIds.has(patch.id)) {
+          return res.status(400).json({ success: false, message: 'พบรายการสินค้าที่ไม่ได้อยู่ในคำสั่งขายนี้' })
+        }
+        const unitPrice = Number(patch.unitPrice)
+        const discountPercent = patch.discountPercent !== undefined ? Number(patch.discountPercent) : 0
+        if (!Number.isFinite(unitPrice) || unitPrice < 0 || !Number.isFinite(discountPercent) || discountPercent < 0 || discountPercent > 100) {
+          return res.status(400).json({ success: false, message: 'ราคาต่อหน่วยต้องไม่ติดลบ และส่วนลด % ต้องอยู่ระหว่าง 0-100' })
+        }
+        itemPatchMap.set(patch.id, { unitPrice, discountPercent })
+      }
+    }
+
+    let rawSubtotal = 0
+    const nextItemTotals = existingItems.map(it => {
+      const patch = itemPatchMap.get(it.id)
+      const unitPrice = patch ? patch.unitPrice : Number(it.unit_price || 0)
+      const discountPercent = patch ? patch.discountPercent : Number(it.discount_percent || 0)
+      const totalPrice = Number(it.quantity) * unitPrice * (1 - discountPercent / 100)
+      rawSubtotal += totalPrice
+      return { id: it.id, unitPrice, discountPercent, totalPrice }
+    })
+
+    const calc = calcVat(rawSubtotal, {
+      rate: nextTaxRate,
+      discountAmount: nextDiscount,
+      inclusive: !!nextInclusive,
+      extraCharge: nextExtraCharge,
+    })
+
+    const now = new Date().toISOString()
+    const cleanReason = typeof reason === 'string' ? reason.trim() : ''
+
+    db.transaction(() => {
+      if (itemPatchMap.size > 0) {
+        const updItem = db.prepare('UPDATE sales_order_items SET unit_price = ?, discount_percent = ?, total_price = ? WHERE id = ? AND tenant_id = ?')
+        for (const row of nextItemTotals) {
+          if (itemPatchMap.has(row.id)) {
+            updItem.run(row.unitPrice, row.discountPercent, row.totalPrice, row.id, tenantId)
+          }
+        }
+      }
+
+      db.prepare(`
+        UPDATE sales_orders
+        SET subtotal = ?, discount_amount = ?, extra_charge_amount = ?, extra_charge_label = ?,
+            tax_rate = ?, tax_amount = ?, total_amount = ?, vat_inclusive = ?, updated_at = ?
+        WHERE id = ? AND tenant_id = ?
+      `).run(
+        calc.subtotal, nextDiscount, nextExtraCharge, nextExtraLabel,
+        nextTaxRate, calc.taxAmount, calc.totalAmount, nextInclusive ? 1 : 0, now,
+        existing.id, tenantId
+      )
+
+      recordAutoAction({
+        tenantId,
+        user: req.user! as any,
+        category: 'doc_edit',
+        refType: 'sales_orders',
+        refId: existing.id,
+        amount: calc.totalAmount,
+        description: `แก้ไข VAT/ราคา ${existing.so_number} (${existing.tax_rate}% ฿${Number(existing.total_amount).toLocaleString('th-TH')} → ${nextTaxRate}% ฿${calc.totalAmount.toLocaleString('th-TH')})${cleanReason ? ` · เหตุผล: ${cleanReason}` : ''}`,
+        payload: {
+          before: {
+            tax_rate: existing.tax_rate,
+            vat_inclusive: existing.vat_inclusive,
+            subtotal: existing.subtotal,
+            discount_amount: existing.discount_amount,
+            extra_charge_amount: existing.extra_charge_amount,
+            tax_amount: existing.tax_amount,
+            total_amount: existing.total_amount,
+          },
+          after: {
+            tax_rate: nextTaxRate,
+            vat_inclusive: nextInclusive ? 1 : 0,
+            subtotal: calc.subtotal,
+            discount_amount: nextDiscount,
+            extra_charge_amount: nextExtraCharge,
+            tax_amount: calc.taxAmount,
+            total_amount: calc.totalAmount,
+            reason: cleanReason || null,
+          },
+        },
+      })
+    })()
+
+    rememberContactVatMode(tenantId, 'customer', existing.customer_id, nextTaxRate, !!nextInclusive)
+
+    const updated = db.prepare('SELECT * FROM sales_orders WHERE id = ? AND tenant_id = ?').get(existing.id, tenantId)
+    const updatedItems = db.prepare('SELECT * FROM sales_order_items WHERE sales_order_id = ? AND tenant_id = ?').all(existing.id, tenantId)
+    res.json({ success: true, data: { ...updated, items: updatedItems } })
+  } catch (error) {
+    console.error('Update sales order financials error:', error)
+    res.status(500).json({ success: false, message: 'Failed to update sales order financials' })
   }
 })
 

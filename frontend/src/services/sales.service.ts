@@ -409,6 +409,22 @@ const salesService = {
     return data
   },
 
+  updateSOFinancials: async (
+    id: string,
+    payload: {
+      taxRate: number
+      vatInclusive: boolean
+      discountAmount?: number
+      extraChargeAmount?: number
+      extraChargeLabel?: string | null
+      items?: { id: string; unitPrice: number; discountPercent?: number }[]
+      reason?: string
+    }
+  ) => {
+    const { data } = await api.put(`/sales/sales-orders/${id}/financials`, payload)
+    return data
+  },
+
   getProductionPlan: async (id: string): Promise<ProductionPlan> => {
     const { data } = await api.get(`/sales/sales-orders/${id}/production-plan`)
     return data.data

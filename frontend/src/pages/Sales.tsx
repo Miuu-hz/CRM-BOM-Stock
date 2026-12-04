@@ -3851,7 +3851,9 @@ function SODetailModal({ salesOrder, onClose, onRefresh, onCreateInvoice, compan
   // same as other irreversible accounting actions elsewhere in the app.
   const canCancelDoc = user?.role === 'ADMIN' || user?.role === 'MANAGER' || user?.role === 'MASTER'
   const canEditDue = canManageCollections(user?.role)
+  const canEditFinancials = user?.role === 'ADMIN' || user?.role === 'MASTER' || user?.role === 'OWNER'
   const [detail, setDetail] = useState<any>(null)
+  const [showEditFinancials, setShowEditFinancials] = useState(false)
   const [loading, setLoading] = useState(true)
   const [updating, setUpdating] = useState(false)
   const [creatingInv, setCreatingInv] = useState(false)
@@ -4011,6 +4013,16 @@ function SODetailModal({ salesOrder, onClose, onRefresh, onCreateInvoice, compan
             <span>{t('sales.actions.issueDeliveryOrder')}</span>
           </button>
         )}
+        {canEditFinancials && !loading && detail && ['CONFIRMED', 'PROCESSING', 'READY', 'PARTIAL', 'DELIVERED', 'COMPLETED'].includes(salesOrder.status) && (
+          <button
+            type="button"
+            onClick={() => setShowEditFinancials(true)}
+            className={btnSecondary}
+          >
+            <Pencil className="w-4 h-4" />
+            <span>{t('sales.actions.editFinancials', { defaultValue: 'แก้ไข VAT / ราคา' })}</span>
+          </button>
+        )}
         {['CONFIRMED', 'PROCESSING', 'READY', 'PARTIAL', 'DELIVERED', 'COMPLETED'].includes(salesOrder.status) && (
           <button
             type="button"
@@ -4155,7 +4167,216 @@ function SODetailModal({ salesOrder, onClose, onRefresh, onCreateInvoice, compan
       {showSourceDoc && (
         <SourceDocModal kind="SALES_ORDER" refId={salesOrder.id} title={salesOrder.so_number} onClose={() => setShowSourceDoc(false)} />
       )}
+      {showEditFinancials && detail && (
+        <EditSOFinancialsModal
+          detail={detail}
+          onClose={() => setShowEditFinancials(false)}
+          onSaved={(updated) => {
+            setDetail(updated)
+            setShowEditFinancials(false)
+            onRefresh()
+          }}
+        />
+      )}
     </>
+  )
+}
+
+function EditSOFinancialsModal({ detail, onClose, onSaved }: {
+  detail: any
+  onClose: () => void
+  onSaved: (updated: any) => void
+}) {
+  const { t } = useTranslation()
+  const co = getCachedCompanySettings()
+  const registered = co.vat_registered !== 0
+  const [vatMode, setVatMode] = useState<VatMode>(() => vatModeOf(detail.tax_rate, detail.vat_inclusive === 1))
+  const [discountAmount, setDiscountAmount] = useState<number>(() => Number(detail.discount_amount || 0))
+  const [extraChargeAmount, setExtraChargeAmount] = useState<number>(() => Number(detail.extra_charge_amount || 0))
+  const [extraChargeLabel, setExtraChargeLabel] = useState<string>(() => detail.extra_charge_label || 'ค่าขนส่ง')
+  const [reason, setReason] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [items, setItems] = useState<{ id: string; name: string; quantity: number; unit: string; unitPrice: number; discountPercent: number }[]>(() =>
+    (detail.items || []).map((it: any, i: number) => ({
+      id: it.id,
+      name: it.product_name || `รายการที่ ${i + 1}`,
+      quantity: Number(it.quantity) || 0,
+      unit: unitLabelTh(it.unit) || it.unit || '-',
+      unitPrice: Number(it.unit_price) || 0,
+      discountPercent: Number(it.discount_percent) || 0,
+    }))
+  )
+
+  const effectiveVatMode: VatMode = !registered ? 'NONE' : vatMode
+  const { rate, inclusive } = vatModeToFields(effectiveVatMode, tenantVatRate())
+  const rawSubtotal = items.reduce((s, it) => s + it.quantity * it.unitPrice * (1 - it.discountPercent / 100), 0)
+  const calc = calcVat(rawSubtotal, {
+    rate,
+    discountAmount: Math.max(0, Number(discountAmount) || 0),
+    inclusive,
+    extraCharge: Math.max(0, Number(extraChargeAmount) || 0),
+  })
+
+  const updateItemField = (idx: number, field: 'unitPrice' | 'discountPercent', val: number) => {
+    setItems(prev => prev.map((it, i) => i === idx ? { ...it, [field]: Number.isFinite(val) ? Math.max(0, val) : 0 } : it))
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSaving(true)
+    try {
+      const res = await salesService.updateSOFinancials(detail.id, {
+        taxRate: rate,
+        vatInclusive: inclusive,
+        discountAmount: Math.max(0, Number(discountAmount) || 0),
+        extraChargeAmount: Math.max(0, Number(extraChargeAmount) || 0),
+        extraChargeLabel: extraChargeAmount > 0 ? (extraChargeLabel.trim() || 'ค่าขนส่ง') : null,
+        items: items.map(it => ({ id: it.id, unitPrice: it.unitPrice, discountPercent: Math.min(100, it.discountPercent) })),
+        reason: reason.trim() || undefined,
+      })
+      toast.success(t('sales.toast.financialsUpdated', { defaultValue: 'อัปเดต VAT / ราคาคำสั่งขายเรียบร้อยแล้ว' }))
+      onSaved(res.data)
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || t('sales.toast.financialsUpdateFailed', { defaultValue: 'แก้ไข VAT / ราคาไม่สำเร็จ' }))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <DocModal
+      wide
+      title={`แก้ไข VAT / ราคา — ${detail.so_number}`}
+      onClose={onClose}
+      footer={
+        <div className="flex items-center justify-end gap-2">
+          <button type="button" onClick={onClose} className={btnClose} disabled={saving}>
+            {t('sales.common.cancel')}
+          </button>
+          <button type="submit" form="edit-so-financials-form" className={btnPrimary} disabled={saving}>
+            {saving && <div className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />}
+            <span>บันทึกการแก้ไข</span>
+          </button>
+        </div>
+      }
+    >
+      <form id="edit-so-financials-form" onSubmit={handleSubmit} className="space-y-4">
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-600 dark:text-amber-400 flex items-start gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-semibold">แก้ไขเฉพาะ VAT / ราคาต่อหน่วย / ส่วนลด (เฉพาะ Admin)</p>
+            <p className="mt-0.5 opacity-90">จำนวนสินค้า สต็อก ใบสั่งผลิต และใบส่งของจะคงเดิม · หากมีใบแจ้งหนี้ที่ยังไม่ยกเลิกผูกอยู่ ระบบจะบล็อกจนกว่าจะยกเลิกใบแจ้งหนี้นั้นก่อน</p>
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-sm text-[var(--fg-3)] mb-1.5">{t('common.vatMode', { defaultValue: 'โหมด VAT' })}</label>
+          <VatModeSelector value={effectiveVatMode} onChange={setVatMode} locked={!registered ? { reason: 'กิจการยังไม่จดทะเบียน VAT' } : undefined} />
+        </div>
+
+        <div className="border border-[var(--border)] rounded-xl overflow-hidden">
+          <table className="w-full text-sm">
+            <thead className="bg-[var(--surface-2)] text-xs text-[var(--fg-3)]">
+              <tr>
+                <th className="text-left px-3 py-2">สินค้า / บริการ</th>
+                <th className="text-right px-3 py-2">จำนวน</th>
+                <th className="text-right px-3 py-2 w-32">ราคา/หน่วย</th>
+                <th className="text-right px-3 py-2 w-24">ส่วนลด %</th>
+                <th className="text-right px-3 py-2">รวม</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border)]/60">
+              {items.map((it, idx) => (
+                <tr key={it.id}>
+                  <td className="px-3 py-2 text-[var(--fg-1)]">{it.name}</td>
+                  <td className="px-3 py-2 text-right text-[var(--fg-3)]">{it.quantity} {it.unit}</td>
+                  <td className="px-3 py-2">
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={it.unitPrice}
+                      onChange={(e) => updateItemField(idx, 'unitPrice', parseFloat(e.target.value))}
+                      className="w-full text-right px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-1)] text-sm"
+                    />
+                  </td>
+                  <td className="px-3 py-2">
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="any"
+                      value={it.discountPercent}
+                      onChange={(e) => updateItemField(idx, 'discountPercent', Math.min(100, parseFloat(e.target.value)))}
+                      className="w-full text-right px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-1)] text-sm"
+                    />
+                  </td>
+                  <td className="px-3 py-2 text-right font-medium text-[var(--fg-1)]">
+                    {(it.quantity * it.unitPrice * (1 - it.discountPercent / 100)).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label className="block text-xs text-[var(--fg-3)] mb-1">ส่วนลดท้ายบิล (บาท)</label>
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={discountAmount}
+              onChange={(e) => setDiscountAmount(Math.max(0, parseFloat(e.target.value) || 0))}
+              className="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-1)] text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-[var(--fg-3)] mb-1">ค่าขนส่ง / เพิ่มเติม (บาท)</label>
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={extraChargeAmount}
+              onChange={(e) => setExtraChargeAmount(Math.max(0, parseFloat(e.target.value) || 0))}
+              className="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-1)] text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-[var(--fg-3)] mb-1">ชื่อค่าใช้จ่ายเพิ่มเติม</label>
+            <input
+              type="text"
+              value={extraChargeLabel}
+              onChange={(e) => setExtraChargeLabel(e.target.value)}
+              disabled={extraChargeAmount <= 0}
+              className="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-1)] text-sm disabled:opacity-50"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs text-[var(--fg-3)] mb-1">เหตุผลการแก้ไข (บันทึกในประวัติ)</label>
+          <input
+            type="text"
+            placeholder="เช่น ลูกค้าไม่ต้องการ VAT / ปรับราคาหลังตกลงใหม่"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            className="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-1)] text-sm"
+          />
+        </div>
+
+        <TotalsBox
+          rows={[
+            { label: 'ยอดก่อน VAT', value: calc.subtotal },
+            ...(calc.discount > 0 ? [{ label: 'ส่วนลด', value: calc.discount, sign: '-' as const }] : []),
+            ...(calc.extraCharge > 0 ? [{ label: extraChargeLabel || 'ค่าขนส่ง', value: calc.extraCharge, sign: '+' as const }] : []),
+            ...(calc.taxAmount > 0 ? [{ label: `ภาษีมูลค่าเพิ่ม (${rate}%)`, value: calc.taxAmount, sign: '+' as const }] : []),
+          ]}
+          grand={{ label: 'ยอดรวมสุทธิใหม่', value: calc.totalAmount }}
+        />
+      </form>
+    </DocModal>
   )
 }
 
