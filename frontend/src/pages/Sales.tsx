@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { motion } from 'framer-motion'
-import {FileText, ShoppingCart, Receipt, Plus, Search, CheckCircle, Clock, AlertCircle, DollarSign, TrendingUp, Package, RotateCcw, LayoutTemplate, LayoutList, LayoutGrid, ChevronRight, ArrowRight, X, Store, ShoppingBag, Ban, ChevronDown, ChevronUp, Banknote, QrCode, Printer, Trash2, Pencil, AlertTriangle, Check, Layers} from 'lucide-react'
+import {FileText, ShoppingCart, Receipt, Plus, Search, CheckCircle, Clock, AlertCircle, DollarSign, TrendingUp, Package, RotateCcw, LayoutList, LayoutGrid, ChevronRight, ArrowRight, X, Store, ShoppingBag, Ban, ChevronDown, ChevronUp, Banknote, QrCode, Printer, Trash2, Pencil, AlertTriangle, Check, Layers} from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import api from '../services/api'
 import posService, { shiftErrorCode, openBillNumbers, expectedShiftCash } from '../services/pos.service'
@@ -168,15 +168,6 @@ interface DeliveryOrder {
   status: string
   driver_name?: string
   vehicle_plate?: string
-}
-
-interface QuotationTemplate {
-  id: string
-  name: string
-  description: string
-  item_count: number
-  is_default: number
-  expiration_days: number
 }
 
 interface POSPendingBill {
@@ -889,7 +880,7 @@ const VoidBillModal = ({ bill, onClose, onVoided }: { bill: POSPendingBill; onCl
 const Sales = () => {
   const { t } = useTranslation()
   const { tenant } = useAuth()
-  const [activeTab, setActiveTab] = useState<'overview' | 'quotations' | 'orders' | 'delivery-orders' | 'invoices' | 'credit-notes' | 'backorders' | 'templates' | 'pos-daily'>('overview')
+  const [activeTab, setActiveTab] = useState<'overview' | 'quotations' | 'orders' | 'delivery-orders' | 'invoices' | 'credit-notes' | 'backorders' | 'pos-daily'>('overview')
   const [summary, setSummary] = useState<SalesSummary | null>(null)
   const [quotations, setQuotations] = useState<Quotation[]>([])
   const [salesOrders, setSalesOrders] = useState<SalesOrder[]>([])
@@ -897,7 +888,6 @@ const Sales = () => {
   const [creditNotes, setCreditNotes] = useState<CreditNote[]>([])
   const [backorders, setBackorders] = useState<Backorder[]>([])
   const [deliveryOrders, setDeliveryOrders] = useState<DeliveryOrder[]>([])
-  const [templates, setTemplates] = useState<QuotationTemplate[]>([])
   const [, setPosDailySales] = useState<POSDailySales[]>([])
   const [posPendingBills, setPosPendingBills] = useState<POSPendingBill[]>([])
   const [posCurrentShift, setPosCurrentShift] = useState<POSShift | null | undefined>(undefined)
@@ -1003,8 +993,6 @@ const Sales = () => {
       fetchCreditNotes()
     } else if (activeTab === 'backorders') {
       fetchBackorders()
-    } else if (activeTab === 'templates') {
-      fetchTemplates()
     } else if (activeTab === 'pos-daily') {
       fetchPOSDailySales()
       fetchPOSShifts()
@@ -1097,16 +1085,6 @@ const Sales = () => {
     } finally { if (!silent) setLoading(false) }
   }
 
-  const fetchTemplates = async () => {
-    setLoading(true)
-    try {
-      const { data } = await api.get('/sales/quotation-templates')
-      if (data.success) setTemplates(data.data)
-    } catch (error: any) {
-      handleApiError(error, t('sales.error.loadTemplates'))
-    } finally { setLoading(false) }
-  }
-
   const fetchPOSShifts = async () => {
     try {
       const [currentRes, listRes] = await Promise.all([
@@ -1148,7 +1126,6 @@ const Sales = () => {
   }
   const handleCreateCreditNote = () => setShowCreateCN(true)
   const handleCreateBackorder  = () => toast(t('sales.info.backorderAutoCreated'))
-  const handleCreateTemplate   = () => toast(t('sales.info.templateFeature'))
   const handleViewDetail = (item: any, type: string) => {
     if (type === t('sales.docType.quotation')) setDetailQT(item)
     else if (type === t('sales.docType.salesOrder')) setDetailSO(item)
@@ -1253,14 +1230,6 @@ const Sales = () => {
       toast.success('ลบใบส่งของเรียบร้อย')
       fetchDeliveryOrders()
     } catch (err: any) { toast.error(err?.response?.data?.message || 'ลบไม่สำเร็จ') }
-  }
-  const handleDeleteTemplate = async (id: string) => {
-    if (!confirm(t('sales.confirm.deleteTemplate'))) return
-    try {
-      await api.delete(`/sales/quotation-templates/${id}`)
-      toast.success(t('sales.toast.templateDeleted'))
-      fetchTemplates()
-    } catch { toast.error(t('sales.toast.templateDeleteFailed')) }
   }
   const handleDeleteCreditNote = async (id: string) => {
     if (!confirm(t('sales.confirm.deleteCreditNote'))) return
@@ -1630,10 +1599,6 @@ const Sales = () => {
       <div className="space-y-3">
         {ListToolbar({ rows: searchItems(quotations, ['quotation_number', 'customer_name'], 'quotation_date'), placeholder: t('sales.searchQuotation'), action: (
           <>
-            <button onClick={() => setActiveTab('templates')}
-              className="flex items-center gap-1.5 px-3 py-2 bg-[var(--bg)] border border-[var(--border)] rounded-lg text-[var(--fg-2)] hover:border-phopy-indigo text-sm">
-              <LayoutTemplate className="w-4 h-4" /> {t('sales.common.template')}
-            </button>
             <button onClick={handleCreateQuotation}
               className="flex items-center gap-1.5 px-4 py-2 bg-phopy-indigo text-white font-semibold rounded-lg hover:bg-phopy-indigo/80 text-sm">
               <Plus className="w-4 h-4" /> {t('sales.createQuotation')}
@@ -2274,56 +2239,6 @@ const Sales = () => {
     )
   }
 
-  // ── Templates ──────────────────────────────────────────────────────────────
-  const TemplatesContent = () => (
-    <div className="space-y-4">
-      <div className="flex justify-between items-center">
-        <h2 className="text-base font-semibold text-[var(--fg-1)]">{t('sales.templates.title')}</h2>
-        <button onClick={handleCreateTemplate}
-          className="flex items-center gap-2 px-4 py-2 bg-phopy-indigo text-white font-semibold rounded-lg hover:bg-phopy-indigo/80 text-sm transition-colors">
-          <Plus className="w-4 h-4" /> {t('sales.templates.create')}
-        </button>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {templates.map((template, i) => (
-          <motion.div key={template.id}
-            initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}
-            className="bg-[var(--surface)] rounded-xl border border-[var(--border)] p-5 hover:border-phopy-indigo/50 transition-colors">
-            <div className="flex justify-between items-start mb-3">
-              <div className="p-2.5 bg-[var(--primary-soft)] rounded-lg">
-                <LayoutTemplate className="w-5 h-5 text-[var(--primary)]" />
-              </div>
-              {template.is_default === 1 && (
-                <span className="px-2 py-0.5 bg-[var(--success-soft)] text-success text-xs rounded-full">{t('sales.common.default')}</span>
-              )}
-            </div>
-            <h3 className="text-base font-semibold text-[var(--fg-1)] mb-1">{template.name}</h3>
-            <p className="text-sm text-[var(--fg-3)] mb-3">{template.description || t('sales.empty.noDescription')}</p>
-            <div className="flex justify-between text-xs text-[var(--fg-4)] mb-4">
-              <span>{t('sales.common.itemCount', { count: template.item_count })}</span>
-              <span>{t('sales.templates.expirationDays', { days: template.expiration_days })}</span>
-            </div>
-            <div className="flex gap-2">
-              <button onClick={() => toast(t('sales.info.editTemplateComing'))}
-                className="flex-1 py-2 bg-[var(--bg)] border border-[var(--border)] rounded-lg text-[var(--fg-2)] hover:border-phopy-indigo text-sm transition-colors">
-                {t('sales.common.edit')}
-              </button>
-              <button onClick={() => toast(t('sales.info.useTemplate') + template.name)}
-                className="flex-1 py-2 bg-phopy-indigo text-white font-semibold rounded-lg hover:bg-phopy-indigo/80 text-sm transition-colors">
-                {t('sales.templates.use')}
-              </button>
-              <button onClick={() => handleDeleteTemplate(template.id)} title={t('sales.common.delete')}
-                className="px-3 py-2 bg-[var(--danger-soft)] text-danger rounded-lg hover:bg-[var(--danger-soft)] text-sm transition-colors">
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </div>
-          </motion.div>
-        ))}
-      </div>
-    </div>
-  )
-
   // ── Tab definitions ────────────────────────────────────────────────────────
 
 
@@ -2335,7 +2250,6 @@ const Sales = () => {
     { id: 'invoices',        label: t('sales.docType.invoice'),   icon: Receipt,        badge: badgeCounts.invoices },
     { id: 'credit-notes',    label: t('sales.docType.creditNote'),     icon: RotateCcw,      badge: 0 },
     { id: 'backorders',      label: t('sales.tabs.backorders2'),       icon: Package,        badge: badgeCounts.backorders },
-    { id: 'templates',       label: t('sales.tabs.templates2'),       icon: LayoutTemplate, badge: 0 },
     { id: 'pos-daily',       label: t('sales.tabs.posShifts'),    icon: Store,          badge: 0 },
   ]
 
@@ -2525,7 +2439,6 @@ const Sales = () => {
           {activeTab === 'invoices'        && InvoicesContent()}
           {activeTab === 'credit-notes'    && CreditNotesContent()}
           {activeTab === 'backorders'      && BackordersContent()}
-          {activeTab === 'templates'       && TemplatesContent()}
           {activeTab === 'pos-daily'       && POSDailyContent()}
         </motion.div>
       )}

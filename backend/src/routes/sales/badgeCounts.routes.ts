@@ -8,6 +8,7 @@ const router = Router()
 // Mirrors purchase.routes.ts GET /purchase/badge-counts and the same status
 // filters already used client-side for the per-tab badges in Sales.tsx
 // (pendingQuotations/pendingOrders/pendingDeliveryOrders/pendingInvoices/pendingBackorders).
+// orders = รอยืนยัน (DRAFT) + รอส่งของ (CONFIRMED..PARTIAL) — flow ใหม่ SO ยืนยันแล้วค้างที่ CONFIRMED จนกว่าจะยืนยัน DO
 router.get('/badge-counts', async (req: Request, res: Response) => {
   try {
     const tenantId = req.user!.tenantId
@@ -17,7 +18,7 @@ router.get('/badge-counts', async (req: Request, res: Response) => {
     ).get(tenantId) as any).cnt as number
 
     const orders = (db.prepare(
-      `SELECT COUNT(*) as cnt FROM sales_orders WHERE tenant_id = ? AND status IN ('PROCESSING', 'READY', 'PARTIAL')`
+      `SELECT COUNT(*) as cnt FROM sales_orders WHERE tenant_id = ? AND status IN ('DRAFT', 'CONFIRMED', 'PROCESSING', 'READY', 'PARTIAL')`
     ).get(tenantId) as any).cnt as number
 
     const deliveryOrders = (db.prepare(
