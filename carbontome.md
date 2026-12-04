@@ -2292,3 +2292,14 @@ tsc ผ่าน · backend 1615 / frontend 421 เทสต์ผ่าน · G
 - Rollback: cp -r /scratch/pre-sales-p1-dist/{backend,frontend} กลับเป็น dist แล้ว pm2 restart crm-backend · คอลัมน์ใหม่ปล่อยไว้ได้ (nullable) · DB ก่อน deploy: backend/backups/dev.db.pre-sales-p1-1796364657762.db
 - ⚠️ ตอน prune backups ลบ phopy-db/pii 2026-11-26 และ 11-29 ทิ้งพลาด (ไม่มีสำเนา Drive) — prune ต่อชนิดเท่านั้น
 - ต่อไป: Phase 2 (ตัดสต็อกตอนยืนยัน DO + ยอดจอง + INV ต่อ DO) / Phase 3 (รับชำระล่วงหน้า 2108) — สัญญาอยู่ระหว่างร่าง
+
+## 2026-12-04 — Sales Phase 2+3 deploy (e8cb191)
+- SO ยืนยัน = จองสต็อก (ไม่บล็อกเมื่อของไม่พอ) · ยืนยันใบส่งของ = ตัดสต็อก + ออกใบกำกับภาษีใน transaction เดียว (tax point = ส่งมอบ ม.78) · DO หลายใบต่อ SO
+- รับเงินมัดจำ/ล่วงหน้า (ADV) ออกใบกำกับตอนรับเงิน ลง 2108 · หักกับใบแจ้งหนี้ตอนส่งของ · ส่วนเกินเลือกคืนเงิน (CN) หรือเก็บเป็นเครดิตลูกค้า
+- แก้ SO ที่ยืนยันแล้ว: ลดของ → ขออนุมัติ, เพิ่มของ → MANAGER+ ทำได้เลย + log การแก้
+- SO เก่า: legacy_stock_deducted=1 ทุกใบที่ยืนยันแล้วตอน deploy (Testshop 344, F&B 69, อื่น ๆ) → ใช้ flow เดิม ไม่ถูกตัดซ้ำ · ร่าง F&B 123 ใบใช้ flow ใหม่
+- แก้บั๊กก่อนขึ้น: resolveLineBaseQty ใช้ชื่อบรรทัด SO ก่อน (ตัวคูณแพ็คของชื่อ alias)
+- ตรวจหลัง deploy: 3 ตารางใหม่ครบ, _migrations sales_phase2_legacy_backfill_v1, reserved_qty>0 = 0, FK เหลือแค่ pos_daily_sales 59 (ของเดิม), health 200
+- เทสต์: backend 1818 ผ่าน / 1 ล้มเดิม (mcp sales.defaultPrice) · frontend 460/460 · tsc ทั้งคู่ผ่าน
+- Rollback: `git checkout 683a039 -- .` ไม่พอ (มี migration) → หยุด pm2, คืน DB จาก backend/backups/dev.db.pre-sales-p23-1796388161627.db, คืน dist จาก /scratch/pre-sales-p23-dist/{backend-dist,frontend-dist}, `git reset --hard 683a039` บน ui, pm2 restart
+- ค้าง: นักบัญชีตรวจการลง 2108/ใบกำกับตอนส่งของ, ช่องหักมัดจำในแม่แบบใบแจ้งหนี้ (ตอนนี้เป็นหมายเหตุ), หน้าประวัติแก้ SO ยังไม่ต่อ UI
