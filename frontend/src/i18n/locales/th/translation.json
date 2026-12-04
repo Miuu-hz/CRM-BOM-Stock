@@ -1534,7 +1534,9 @@
       "receiptVoidFailed": "ไม่สามารถยกเลิกใบเสร็จรับเงินได้",
       "loadProductsFailed": "โหลดรายการสินค้าไม่สำเร็จ",
       "dueDateUpdated": "อัปเดตวันครบกำหนดชำระแล้ว",
-      "dueDateUpdateFailed": "อัปเดตวันครบกำหนดชำระไม่สำเร็จ"
+      "dueDateUpdateFailed": "อัปเดตวันครบกำหนดชำระไม่สำเร็จ",
+      "customerPoUpdated": "บันทึกเลขที่ PO ลูกค้าแล้ว",
+      "customerPoUpdateFailed": "บันทึกเลขที่ PO ลูกค้าไม่สำเร็จ"
     },
     "error": {
       "loadQuotations": "ไม่สามารถดึงข้อมูลใบเสนอราคาได้",
@@ -1682,7 +1684,10 @@
       "showingCount": "แสดง {{count}} รายการ",
       "success": "สำเร็จ",
       "template": "เทมเพลต",
-      "delete": "ลบ"
+      "delete": "ลบ",
+      "customerPo": "เลขที่ PO ลูกค้า",
+      "customerPoShort": "PO ลูกค้า",
+      "customerPoPlaceholder": "เช่น PO-2026-001 (ถ้ามี)"
     },
     "pos": {
       "cashInDrawerStart": "เงินสดในลิ้นชัก (ยอดเริ่มต้น)",

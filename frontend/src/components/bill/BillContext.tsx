@@ -520,6 +520,7 @@ export interface BillData {
   docDate: string
   refNumber?: string
   refDate?: string
+  customerPoNumber?: string
 
   // ผู้ขาย (เรา) - ดึงจาก company settings
   seller: BillParty

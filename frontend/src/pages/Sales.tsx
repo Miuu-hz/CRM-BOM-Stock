@@ -95,6 +95,7 @@ interface SalesOrder {
   order_date: string
   delivery_date: string
   due_date?: string | null
+  customer_po_number?: string | null
   total_amount: number
   status: string
   payment_status: string
@@ -110,6 +111,7 @@ interface Invoice {
   customer_tax_id?: string
   customer_address?: string
   so_number: string
+  customer_po_number?: string | null
   invoice_date: string
   due_date?: string | null
   total_amount: number
@@ -153,6 +155,7 @@ interface DeliveryOrder {
   customer_name: string
   customer_code: string
   so_number: string
+  customer_po_number?: string | null
   delivery_date: string
   status: string
   driver_name?: string
@@ -1759,7 +1762,7 @@ const Sales = () => {
 
     return (
       <div className="space-y-3">
-        {ListToolbar({ rows: searchItems(salesOrders, ['so_number', 'customer_name'], 'order_date'), placeholder: t('sales.searchOrder'), action: (
+        {ListToolbar({ rows: searchItems(salesOrders, ['so_number', 'customer_name', 'customer_po_number'], 'order_date'), placeholder: t('sales.searchOrder'), action: (
           <>
             <button onClick={handleCreateSalesOrder}
               className="flex items-center gap-1.5 px-4 py-2 bg-phopy-indigo text-white font-semibold rounded-lg hover:bg-phopy-indigo/80 text-sm">
@@ -1791,7 +1794,7 @@ const Sales = () => {
                   {invCount > 0 && refChip(`INV ×${invCount}`, 'text-[var(--primary)] bg-phopy-indigo/10')}
                 </> : null),
                 party: partyCell(order.customer_name, order.customer_code),
-                date: <>{formatDate(order.order_date)}{order.delivery_date && <p className={`text-[10px] ${isLate ? 'text-danger' : 'text-[var(--fg-4)]'}`}>{t('sales.common.deliveryDate')} {formatDate(order.delivery_date)}</p>}{order.due_date && <p className={`text-[10px] ${isDueOverdue ? 'text-danger' : 'text-[var(--fg-4)]'}`}>{t('sales.common.dueDatePayment')} {formatDate(order.due_date)}</p>}</>,
+                date: <>{formatDate(order.order_date)}{order.delivery_date && <p className={`text-[10px] ${isLate ? 'text-danger' : 'text-[var(--fg-4)]'}`}>{t('sales.common.deliveryDate')} {formatDate(order.delivery_date)}</p>}{order.due_date && <p className={`text-[10px] ${isDueOverdue ? 'text-danger' : 'text-[var(--fg-4)]'}`}>{t('sales.common.dueDatePayment')} {formatDate(order.due_date)}</p>}{order.customer_po_number && <p className="text-[10px] text-[var(--fg-4)]">{t('sales.common.customerPoShort', 'PO ลูกค้า')}: {order.customer_po_number}</p>}</>,
                 progress: <>
                   <StagePips view={deadView(soStages, order.status) ?? { stages: soStages, idx: stepIdx < 0 ? (order.status === 'PARTIAL' ? 3 : 0) : stepIdx }} />
                   {(order.pending_qty ?? 0) > 0 && <p className="text-[10px] text-warning">{t('sales.statusBadge.pendingDelivery', { count: order.pending_qty })}</p>}
@@ -1863,6 +1866,7 @@ const Sales = () => {
                     <span>{t('sales.common.orderDate')} <span className="text-[var(--fg-2)]">{formatDate(order.order_date)}</span></span>
                     <span>{t('sales.common.deliveryDate')} <span className={isLate ? 'text-danger font-medium' : 'text-[var(--fg-2)]'}>{formatDate(order.delivery_date)}{isLate ? <AlertTriangle className="w-3 h-3 inline" /> : ''}</span></span>
                     {order.due_date && <span className="col-span-2">{t('sales.common.dueDatePayment')} <span className={isDueOverdue ? 'text-danger font-medium' : 'text-[var(--fg-2)]'}>{formatDate(order.due_date)}</span></span>}
+                    {order.customer_po_number && <span className="col-span-2">{t('sales.common.customerPoShort', 'PO ลูกค้า')}: <span className="text-[var(--fg-2)] font-mono">{order.customer_po_number}</span></span>}
                     <span>{t('sales.common.itemCount', { count: order.item_count })}</span>
                     <span className="text-right font-semibold text-[var(--fg-1)]">{formatCurrency(order.total_amount)}</span>
                   </div>
@@ -3601,6 +3605,7 @@ function CreateSOModal({ sourceQuotation, onClose, onSaved, editData }: {
   const [customer, setCustomer] = useState<Customer | null>(null)
   const [deliveryDate, setDeliveryDate] = useState(editData?.delivery_date?.split('T')[0] || '')
   const [dueDate, setDueDate] = useState(editData?.due_date?.split('T')[0] || sourceQuotation?.due_date?.split('T')[0] || '')
+  const [customerPoNumber, setCustomerPoNumber] = useState(editData?.customer_po_number || '')
   const registered = vatRegisteredCo()
   const [vatMode, setVatMode] = useState<VatMode>(() => isEdit ? vatModeOf(editData?.tax_rate, editData?.vat_inclusive === 1) : 'EXCLUSIVE')
   const [vatModeTouched, setVatModeTouched] = useState(isEdit || !!sourceQuotation)
@@ -3692,6 +3697,7 @@ function CreateSOModal({ sourceQuotation, onClose, onSaved, editData }: {
         quotationId: sourceQuotation?.id,
         deliveryDate: deliveryDate || undefined,
         dueDate: dueDate || null,
+        customerPoNumber: customerPoNumber.trim() || null,
         taxRate: rate,
         vatInclusive: inclusive,
         extraChargeAmount: extraCharge.amount,
@@ -3762,6 +3768,12 @@ function CreateSOModal({ sourceQuotation, onClose, onSaved, editData }: {
               <label className="block text-sm text-[var(--fg-3)] mb-1.5">{t('sales.common.deliveryDate')}</label>
               <input type="date" value={deliveryDate} onChange={e => setDeliveryDate(e.target.value)}
                 className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm text-[var(--fg-1)] focus:outline-none focus:border-phopy-indigo" />
+            </div>
+            <div>
+              <label className="block text-sm text-[var(--fg-3)] mb-1.5">{t('sales.common.customerPo', 'เลขที่ PO ลูกค้า')}</label>
+              <input type="text" maxLength={50} value={customerPoNumber} onChange={e => setCustomerPoNumber(e.target.value)}
+                placeholder={t('sales.common.customerPoPlaceholder', 'เช่น PO-2026-001 (ถ้ามี)')}
+                className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm text-[var(--fg-1)] placeholder-gray-600 focus:outline-none focus:border-phopy-indigo" />
             </div>
             <div>
               <label className="block text-sm text-[var(--fg-3)] mb-1.5">{t('sales.common.dueDatePayment')}</label>
@@ -3859,6 +3871,9 @@ function SODetailModal({ salesOrder, onClose, onRefresh, onCreateInvoice, compan
   const [creatingInv, setCreatingInv] = useState(false)
   const [issuingDO, setIssuingDO] = useState(false)
   const [showSourceDoc, setShowSourceDoc] = useState(false)
+  const [editingPo, setEditingPo] = useState(false)
+  const [poDraft, setPoDraft] = useState('')
+  const [savingPo, setSavingPo] = useState(false)
 
   useEffect(() => {
     salesService.getSalesOrder(salesOrder.id).then(r => setDetail(r.data)).catch(() => toast.error(t('sales.error.loadOrders'))).finally(() => setLoading(false))
@@ -3873,6 +3888,22 @@ function SODetailModal({ salesOrder, onClose, onRefresh, onCreateInvoice, compan
     } catch (err: any) {
       toast.error(err?.response?.data?.message || t('sales.toast.dueDateUpdateFailed'))
       throw err
+    }
+  }
+
+  const handleSaveCustomerPo = async () => {
+    setSavingPo(true)
+    try {
+      const nextPo = poDraft.trim() || null
+      const res = await salesService.updateSalesOrderCustomerPo(salesOrder.id, nextPo)
+      setDetail((prev: any) => prev ? { ...prev, customer_po_number: res?.data?.customer_po_number ?? nextPo } : prev)
+      setEditingPo(false)
+      toast.success(t('sales.toast.customerPoUpdated', 'บันทึกเลขที่ PO ลูกค้าแล้ว'))
+      onRefresh()
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || t('sales.toast.customerPoUpdateFailed', 'บันทึกเลขที่ PO ลูกค้าไม่สำเร็จ'))
+    } finally {
+      setSavingPo(false)
     }
   }
 
@@ -4103,6 +4134,42 @@ function SODetailModal({ salesOrder, onClose, onRefresh, onCreateInvoice, compan
                     ),
                   },
                   { label: t('sales.detail.reference'), value: (salesOrder.quotation_number || detail?.quotation_number) ? <span className="font-mono">{salesOrder.quotation_number || detail?.quotation_number}</span> : undefined },
+                  {
+                    label: t('sales.common.customerPo', 'เลขที่ PO ลูกค้า'),
+                    value: editingPo ? (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          maxLength={50}
+                          value={poDraft}
+                          onChange={e => setPoDraft(e.target.value)}
+                          disabled={savingPo}
+                          className="w-36 bg-[var(--bg)] border border-[var(--border)] rounded px-2 py-0.5 text-xs text-[var(--fg-1)] focus:outline-none focus:border-phopy-indigo"
+                        />
+                        <button type="button" onClick={handleSaveCustomerPo} disabled={savingPo}
+                          className="p-1 rounded bg-phopy-indigo text-white hover:bg-phopy-indigo/80 disabled:opacity-50"
+                          title={t('sales.common.save', 'บันทึก')}>
+                          <Check className="w-3 h-3" />
+                        </button>
+                        <button type="button" onClick={() => setEditingPo(false)} disabled={savingPo}
+                          className="p-1 rounded bg-[var(--surface-2)] text-[var(--fg-3)] hover:text-[var(--fg-1)]"
+                          title={t('sales.common.cancel', 'ยกเลิก')}>
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="font-mono">{(detail ?? salesOrder).customer_po_number || '-'}</span>
+                        {salesOrder.status !== 'CANCELLED' && (
+                          <button type="button" onClick={() => { setPoDraft((detail ?? salesOrder).customer_po_number || ''); setEditingPo(true) }}
+                            className="p-0.5 rounded text-[var(--fg-4)] hover:text-[var(--fg-1)]"
+                            title={t('sales.common.edit', 'แก้ไข')}>
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                        )}
+                      </span>
+                    ),
+                  },
                   { label: t('sales.common.customerCode'), value: salesOrder.customer_code || detail?.customer_code || undefined },
                   { label: t('sales.detail.taxId'), value: detail?.customer_tax_id || undefined },
                   { label: t('sales.detail.vatMode'), value: detail ? VAT_MODE_LABEL[vatModeOf(detail.tax_rate, detail.vat_inclusive === 1)] : undefined },

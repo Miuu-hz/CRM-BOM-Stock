@@ -33,7 +33,7 @@ router.get('/', async (req: Request, res: Response) => {
 
     const invoices = db.prepare(`
       SELECT i.*, c.name as customer_name, c.code as customer_code,
-        so.so_number, pb.bill_number as pos_bill_number
+        so.so_number, so.customer_po_number, pb.bill_number as pos_bill_number
       FROM invoices i
       LEFT JOIN customers c ON i.customer_id = c.id AND c.tenant_id = i.tenant_id
       LEFT JOIN sales_orders so ON i.sales_order_id = so.id AND so.tenant_id = i.tenant_id
@@ -56,7 +56,7 @@ router.get('/:id', async (req: Request, res: Response) => {
 
     const invoice = db.prepare(`
       SELECT i.*, c.name as customer_name, c.code as customer_code, c.tax_id as customer_tax_id, c.address as customer_address, c.email as customer_email, c.phone as customer_phone,
-        c.tax_branch as customer_tax_branch, so.so_number, pb.bill_number as pos_bill_number
+        c.tax_branch as customer_tax_branch, so.so_number, so.customer_po_number, pb.bill_number as pos_bill_number
       FROM invoices i
       LEFT JOIN customers c ON i.customer_id = c.id AND c.tenant_id = i.tenant_id
       LEFT JOIN sales_orders so ON i.sales_order_id = so.id AND so.tenant_id = i.tenant_id

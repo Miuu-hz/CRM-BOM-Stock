@@ -399,6 +399,9 @@ const UnifiedBillTemplate = forwardRef<HTMLDivElement, UnifiedBillTemplateProps>
                   {config.fields.showRefNumber && data.refNumber && (
                     <div className="meta-row"><span className="k">{config.labels.refNumber}</span><span className="v">{data.refNumber}</span></div>
                   )}
+                  {data.customerPoNumber && (
+                    <div className="meta-row"><span className="k">เลขที่ PO ลูกค้า</span><span className="v">{data.customerPoNumber}</span></div>
+                  )}
                   {data.refDate && (
                     <div className="meta-row"><span className="k">วันที่เอกสารอ้างอิง</span><span className="v">{formatThaiDate(data.refDate)}</span></div>
                   )}

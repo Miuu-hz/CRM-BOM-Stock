@@ -18,6 +18,14 @@ import { WO_PRIVILEGED_ROLES } from '../../services/stockMovement.service'
 
 const router = Router()
 
+function parseCustomerPoNumber(raw: unknown): { value: string | null } | { error: string } {
+  if (raw === undefined || raw === null) return { value: null }
+  const trimmed = String(raw).trim()
+  if (!trimmed) return { value: null }
+  if (trimmed.length > 50) return { error: 'เลขที่ PO ลูกค้าต้องไม่เกิน 50 ตัวอักษร' }
+  return { value: trimmed }
+}
+
 // Statuses reached only after deductStockForSO() has run (i.e. SO was CONFIRMED
 // at some point and hasn't been un-confirmed back to DRAFT). Used to decide whether
 // cancelling needs to restore stock.
@@ -91,10 +99,15 @@ router.get('/:id', async (req: Request, res: Response) => {
 router.post('/', async (req: Request, res: Response) => {
   try {
     const tenantId = req.user!.tenantId
-    const { quotationId, customerId, deliveryDate, dueDate, notes, items, taxRate, discountAmount } = req.body
+    const { quotationId, customerId, deliveryDate, dueDate, customerPoNumber, notes, items, taxRate, discountAmount } = req.body
     
     if (!customerId) {
       return res.status(400).json({ success: false, message: 'Customer is required' })
+    }
+
+    const parsedPo = parseCustomerPoNumber(customerPoNumber)
+    if ('error' in parsedPo) {
+      return res.status(400).json({ success: false, message: parsedPo.error })
     }
 
     // ตรวจวันครบกำหนดชำระก่อนออกเลขเอกสาร
@@ -187,10 +200,10 @@ router.post('/', async (req: Request, res: Response) => {
       // ตัวนับต้องย้อนกลับไปด้วย ไม่ใช่เสียเลขไปเปล่าๆ
       soNumber = formatDocumentNumber('SO', tenantId, 'SALES_ORDER', new Date().getFullYear(), 5)
       db.prepare(`
-        INSERT INTO sales_orders (id, tenant_id, so_number, quotation_id, customer_id, order_date, delivery_date, due_date,
+        INSERT INTO sales_orders (id, tenant_id, so_number, quotation_id, customer_id, order_date, delivery_date, due_date, customer_po_number,
           subtotal, discount_amount, extra_charge_amount, extra_charge_label, tax_rate, tax_amount, total_amount, vat_inclusive, status, payment_status, notes, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', 'UNPAID', ?, ?, ?)
-      `).run(id, tenantId, soNumber, quotationId || null, customerId, now, deliveryDate || null, finalDueDate,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', 'UNPAID', ?, ?, ?)
+      `).run(id, tenantId, soNumber, quotationId || null, customerId, now, deliveryDate || null, finalDueDate, parsedPo.value,
         subtotal, discount, extraCharge, extraLabel, tax, taxAmount, totalAmount, inclusive, notes || '', now, now)
 
       if (items && items.length > 0) {
@@ -236,8 +249,18 @@ router.post('/', async (req: Request, res: Response) => {
 router.put('/:id', async (req: Request, res: Response) => {
   try {
     const tenantId = req.user!.tenantId
-    const { customerId, deliveryDate, dueDate, notes, items, taxRate, discountAmount } = req.body
+    const { customerId, deliveryDate, dueDate, customerPoNumber, notes, items, taxRate, discountAmount } = req.body
     const now = new Date().toISOString()
+
+    const hasCustomerPo = Object.prototype.hasOwnProperty.call(req.body, 'customerPoNumber')
+    let nextCustomerPoUpdate: string | null | undefined
+    if (hasCustomerPo) {
+      const parsedPo = parseCustomerPoNumber(customerPoNumber)
+      if ('error' in parsedPo) {
+        return res.status(400).json({ success: false, message: parsedPo.error })
+      }
+      nextCustomerPoUpdate = parsedPo.value
+    }
 
     const parsedDueDate = parseDueDate(dueDate)
 
@@ -308,16 +331,17 @@ router.put('/:id', async (req: Request, res: Response) => {
     }
 
     const nextDueDate = parsedDueDate !== undefined ? parsedDueDate : (existing.due_date ?? null)
+    const nextCustomerPo = hasCustomerPo ? nextCustomerPoUpdate! : (existing.customer_po_number ?? null)
 
     const transaction = db.transaction(() => {
       db.prepare(`
         UPDATE sales_orders
-        SET customer_id = COALESCE(?, customer_id), delivery_date = ?, due_date = ?,
+        SET customer_id = COALESCE(?, customer_id), delivery_date = ?, due_date = ?, customer_po_number = ?,
             subtotal = ?, discount_amount = ?, extra_charge_amount = ?, extra_charge_label = ?,
             tax_rate = ?, tax_amount = ?, total_amount = ?, vat_inclusive = ?,
             notes = COALESCE(?, notes), updated_at = ?
         WHERE id = ? AND tenant_id = ?
-      `).run(customerId || null, deliveryDate || null, nextDueDate, subtotal, discount, extraCharge, extraLabel, tax, taxAmount, totalAmount, inclusive ? 1 : 0, notes ?? null, now, req.params.id, tenantId)
+      `).run(customerId || null, deliveryDate || null, nextDueDate, nextCustomerPo, subtotal, discount, extraCharge, extraLabel, tax, taxAmount, totalAmount, inclusive ? 1 : 0, notes ?? null, now, req.params.id, tenantId)
 
       if (items) {
         db.prepare('DELETE FROM sales_order_items WHERE sales_order_id = ? AND tenant_id = ?').run(req.params.id, tenantId)
@@ -811,6 +835,35 @@ router.put('/:id/due-date', requireRole('ADMIN', 'MANAGER', 'POWERUSER', 'MASTER
     }
     console.error('Update sales order due date error:', error)
     res.status(500).json({ success: false, message: 'Failed to update due date' })
+  }
+})
+
+// PUT update customer PO number (allowed for any status except CANCELLED)
+router.put('/:id/customer-po', requireRole('ADMIN', 'MANAGER', 'POWERUSER', 'MASTER', 'OWNER'), async (req: Request, res: Response) => {
+  try {
+    const tenantId = req.user!.tenantId
+    const parsedPo = parseCustomerPoNumber(req.body?.customerPoNumber)
+    if ('error' in parsedPo) {
+      return res.status(400).json({ success: false, message: parsedPo.error })
+    }
+
+    const existing = db.prepare('SELECT * FROM sales_orders WHERE id = ? AND tenant_id = ?').get(req.params.id, tenantId) as any
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Sales order not found' })
+    }
+    if (existing.status === 'CANCELLED') {
+      return res.status(400).json({ success: false, message: 'คำสั่งขายถูกยกเลิกแล้ว แก้ไขเลขที่ PO ลูกค้าไม่ได้' })
+    }
+
+    const now = new Date().toISOString()
+    db.prepare('UPDATE sales_orders SET customer_po_number = ?, updated_at = ? WHERE id = ? AND tenant_id = ?')
+      .run(parsedPo.value, now, req.params.id, tenantId)
+
+    const updated = db.prepare('SELECT * FROM sales_orders WHERE id = ? AND tenant_id = ?').get(req.params.id, tenantId)
+    res.json({ success: true, data: updated })
+  } catch (error) {
+    console.error('Update sales order customer PO error:', error)
+    res.status(500).json({ success: false, message: 'Failed to update customer PO number' })
   }
 })
 

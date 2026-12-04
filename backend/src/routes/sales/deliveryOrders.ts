@@ -18,7 +18,7 @@ router.get('/', async (req: Request, res: Response) => {
     
     const deliveryOrders = db.prepare(`
       SELECT do.*, c.name as customer_name, c.code as customer_code,
-        so.so_number, so.total_amount
+        so.so_number, so.customer_po_number, so.total_amount
       FROM delivery_orders do
       LEFT JOIN customers c ON do.customer_id = c.id AND c.tenant_id = do.tenant_id
       LEFT JOIN sales_orders so ON do.sales_order_id = so.id AND so.tenant_id = do.tenant_id
@@ -40,7 +40,7 @@ router.get('/:id', async (req: Request, res: Response) => {
     
     const deliveryOrder = db.prepare(`
       SELECT do.*, c.name as customer_name, c.code as customer_code,
-        so.so_number, so.total_amount
+        so.so_number, so.customer_po_number, so.total_amount
       FROM delivery_orders do
       LEFT JOIN customers c ON do.customer_id = c.id AND c.tenant_id = do.tenant_id
       LEFT JOIN sales_orders so ON do.sales_order_id = so.id AND so.tenant_id = do.tenant_id

@@ -3843,6 +3843,7 @@ export function runMonthCloseMigrations(db: any): void {
   ;[
     'ALTER TABLE quotations ADD COLUMN due_date TEXT',
     'ALTER TABLE sales_orders ADD COLUMN due_date TEXT',
+    'ALTER TABLE sales_orders ADD COLUMN customer_po_number TEXT',
     'ALTER TABLE activity_logs ADD COLUMN doc_type TEXT',
     'ALTER TABLE activity_logs ADD COLUMN doc_id TEXT',
     'ALTER TABLE activity_logs ADD COLUMN next_follow_date TEXT',

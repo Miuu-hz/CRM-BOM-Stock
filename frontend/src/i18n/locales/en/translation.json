@@ -1533,7 +1533,9 @@
       "receiptVoidFailed": "Failed to reverse receipt",
       "loadProductsFailed": "Failed to load products",
       "dueDateUpdated": "Payment due date updated",
-      "dueDateUpdateFailed": "Failed to update payment due date"
+      "dueDateUpdateFailed": "Failed to update payment due date",
+      "customerPoUpdated": "Customer PO number saved",
+      "customerPoUpdateFailed": "Could not save customer PO number"
     },
     "error": {
       "loadQuotations": "Failed to load quotations",
@@ -1681,7 +1683,10 @@
       "showingCount": "Showing {{count}} items",
       "success": "Success",
       "template": "Template",
-      "delete": "Delete"
+      "delete": "Delete",
+      "customerPo": "Customer PO No.",
+      "customerPoShort": "Customer PO",
+      "customerPoPlaceholder": "e.g. PO-2026-001 (optional)"
     },
     "pos": {
       "cashInDrawerStart": "Cash in drawer (starting)",

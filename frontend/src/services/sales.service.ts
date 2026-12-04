@@ -99,6 +99,7 @@ export interface CreateSOPayload {
   quotationId?: string
   deliveryDate?: string
   dueDate?: string | null
+  customerPoNumber?: string | null
   taxRate?: number
   vatInclusive?: boolean
   extraChargeAmount?: number
@@ -406,6 +407,11 @@ const salesService = {
 
   updateSODueDate: async (id: string, dueDate: string | null) => {
     const { data } = await api.put(`/sales/sales-orders/${id}/due-date`, { dueDate })
+    return data
+  },
+
+  updateSalesOrderCustomerPo: async (id: string, customerPoNumber: string | null) => {
+    const { data } = await api.put(`/sales/sales-orders/${id}/customer-po`, { customerPoNumber })
     return data
   },
 

@@ -239,6 +239,9 @@ export function toBillData(type: PrintDocType, d: any): BillData {
     docDate: pick(d, spec.date) || (type === 'pos' ? new Date().toISOString() : ''),
     refNumber: creditSourceText || undefined,
     refDate,
+    customerPoNumber: (type === 'so' || type === 'do' || type === 'inv' || type === 'rc')
+      ? (pick(d, ['customer_po_number']) || undefined)
+      : undefined,
     dueDate: pick(d, spec.due) || undefined,
     paymentDueDate: (type === 'qt' || type === 'so') ? (pick(d, ['due_date']) || undefined) : undefined,
     seller: sellerOf(d),
