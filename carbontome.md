@@ -2303,3 +2303,8 @@ tsc ผ่าน · backend 1615 / frontend 421 เทสต์ผ่าน · G
 - เทสต์: backend 1818 ผ่าน / 1 ล้มเดิม (mcp sales.defaultPrice) · frontend 460/460 · tsc ทั้งคู่ผ่าน
 - Rollback: `git checkout 683a039 -- .` ไม่พอ (มี migration) → หยุด pm2, คืน DB จาก backend/backups/dev.db.pre-sales-p23-1796388161627.db, คืน dist จาก /scratch/pre-sales-p23-dist/{backend-dist,frontend-dist}, `git reset --hard 683a039` บน ui, pm2 restart
 - ค้าง: นักบัญชีตรวจการลง 2108/ใบกำกับตอนส่งของ, ช่องหักมัดจำในแม่แบบใบแจ้งหนี้ (ตอนนี้เป็นหมายเหตุ), หน้าประวัติแก้ SO ยังไม่ต่อ UI
+
+## 2026-12-04 — แท็บคำสั่งขายมีเลขแจ้งเตือน + ลบแท็บเทมเพลต
+- badge-counts orders นับ DRAFT + CONFIRMED + PROCESSING/READY/PARTIAL (flow ใหม่ SO ค้างที่ CONFIRMED → เดิมเลข 0 ตลอด)
+- ลบแท็บ/ปุ่มเทมเพลตใบเสนอราคาในหน้าขาย (ฟีเจอร์ค้าง ปุ่มสร้าง/ใช้แค่ toast) · backend /sales/quotation-templates ยังอยู่
+- Rollback: คืน dist จาก /scratch/pre-sales-badge-dist + git revert
