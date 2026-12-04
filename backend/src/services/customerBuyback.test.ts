@@ -22,7 +22,9 @@ import {
   cancelCustomerBuyback,
   getCustomerBuybackById,
 } from './customerBuyback.service'
-import { createInvoiceFromSO, recordCustomerPayment } from './salesBilling.service'
+import { recordCustomerPayment } from './salesBilling.service'
+import { confirmDeliveryOrder } from './deliveryBilling.service'
+import { createDeliveryOrderForSO } from '../routes/sales/shared'
 import { cancelInvoiceNow, cancelSalesOrderNow, voidReceiptNow, SalesCancelError } from './salesCancel.service'
 import { getCostBasis } from './stockCostBasis.service'
 import { closeChecklist } from './closeChecklist.service'
@@ -129,7 +131,9 @@ function seedConfirmedSOAndInvoice(tenantId: string, customerId: string, stockIt
     VALUES (?, ?, ?, ?, 'สินค้า A', 10, 'pcs', ?, 0, ?)
   `).run(soItemId, tenantId, soId, stockItemId, totalAmount / 10, totalAmount)
 
-  const { invoice } = createInvoiceFromSO(tenantId, { salesOrderId: soId })
+  // Sales Phase 2: ใบแจ้งหนี้ออกตอนยืนยันใบส่งของ (ตัดสต็อก 10 หน่วยด้วย)
+  const doc = createDeliveryOrderForSO(tenantId, soId, { createdBy: 'u1' })!
+  const { invoice } = confirmDeliveryOrder(tenantId, doc.id, 'u1')
   // Move invoice to ISSUED so status checks match live issued invoices
   db.prepare("UPDATE invoices SET status = 'ISSUED' WHERE id = ? AND tenant_id = ?").run(invoice.id, tenantId)
   return {
@@ -231,10 +235,10 @@ describe('Customer Buy-Back & Customer Credit Offset (Sections 1, 2, 3)', () => 
     const soAfter = db.prepare('SELECT payment_status FROM sales_orders WHERE id = ? AND tenant_id = ?').get(soId, t) as any
     expect(soAfter.payment_status).toBe('PARTIAL')
 
-    // Stock quantity += 30 (100 -> 130) & weighted avg unit_cost = (100*50 + 3000)/130 = 8000/130
+    // Sales Phase 2: ยืนยันใบส่งของใน setup ตัดสต็อกไปแล้ว 10 (100 -> 90) · Stock quantity += 30 (90 -> 120) & weighted avg unit_cost = (90*50 + 3000)/120 = 62.5
     const stockAfter = db.prepare('SELECT quantity, unit_cost FROM stock_items WHERE id = ? AND tenant_id = ?').get(stockId, t) as any
-    expect(stockAfter.quantity).toBe(130)
-    expect(stockAfter.unit_cost).toBeCloseTo(8000 / 130, 5)
+    expect(stockAfter.quantity).toBe(120)
+    expect(stockAfter.unit_cost).toBeCloseTo(7500 / 120, 5)
 
     // Stock movement reference `BB: <bb_number>`
     const mv = db.prepare('SELECT * FROM stock_movements WHERE tenant_id = ? AND reference = ?').get(t, `BB: ${res.bb_number}`) as any

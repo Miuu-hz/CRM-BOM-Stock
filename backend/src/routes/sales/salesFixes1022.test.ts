@@ -4,6 +4,8 @@ import request from 'supertest'
 import db from '../../db/sqlite'
 import { generateId } from '../../utils/id'
 import salesRouter from './index'
+import { createDeliveryOrderForSO } from './shared'
+import { confirmDeliveryOrder } from '../../services/deliveryBilling.service'
 import { createTestUser } from '../../test/testAuth'
 
 /**
@@ -139,10 +141,10 @@ describe('POST /quotation-templates — ตรวจรายการ', () => {
 describe('POST /receipts — amount ที่ส่งมาเป็น string', () => {
   async function invoiceOf(s: ReturnType<typeof setup>) {
     const so = await s.auth(request(app).post('/api/sales/sales-orders')).send({ customerId: s.customerId, items: [s.line], taxRate: 0 })
-    // ออกใบแจ้งหนี้ได้เฉพาะ SO ที่ยืนยัน (ตัดสต็อก) แล้ว
     expect((await s.auth(request(app).put(`/api/sales/sales-orders/${so.body.data.id}/status`)).send({ status: 'CONFIRMED' })).status).toBe(200)
-    const inv = await s.auth(request(app).post('/api/sales/invoices')).send({ salesOrderId: so.body.data.id })
-    return inv.body.data.id as string
+    // Sales Phase 2: ใบแจ้งหนี้ออกตอนยืนยันใบส่งของ (POST /invoices จาก SO ใหม่ = 409)
+    const d = createDeliveryOrderForSO(s.t, so.body.data.id, { createdBy: s.u.userId })!
+    return confirmDeliveryOrder(s.t, d.id, s.u.userId).invoice.id as string
   }
 
   it('จ่ายบางส่วนเป็นตัวเลขแล้วจ่ายต่อเป็น "30" → paid_amount บวกเป็นตัวเลข ไม่ต่อสตริง', async () => {

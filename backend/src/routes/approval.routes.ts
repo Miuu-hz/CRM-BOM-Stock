@@ -1,6 +1,5 @@
 import { Router, Request, Response } from 'express'
 import { authenticate, requireRole } from '../middleware/auth.middleware'
-import { deductStockForSO, soStockAlreadyDeducted } from './sales/shared'
 import db from '../db/sqlite'
 import { randomUUID } from 'crypto'
 import { approvalDenyReason, canApprove as canApproveRequests, gmActsOn, isGm, isLeaveManagerFor } from '../services/approvalGate.service'
@@ -11,7 +10,11 @@ import { applyPurchaseOrderUpdate, PurchaseOrderUpdateError } from '../services/
 import { PurchaseCancelError } from '../services/purchaseCancel.service'
 import { cancelGoodsReceiptNow, cancelPurchaseInvoiceNow, voidSupplierPaymentNow, cancelPurchaseReturnNow } from './purchase.routes'
 import { cancelPurchaseOrderNow } from './purchaseOrder.routes'
-import { cancelSalesOrderNow, cancelInvoiceNow, voidReceiptNow, SalesCancelError } from '../services/salesCancel.service'
+import { cancelSalesOrderNow, cancelInvoiceNow, cancelDeliveryOrderNow, voidReceiptNow, SalesCancelError } from '../services/salesCancel.service'
+import { voidAdvanceReceiptNow } from '../services/advancePayment.service'
+import { applyConfirmedSOEdit } from '../services/salesOrderEdit.service'
+import { confirmAndReserveSalesOrder } from '../services/stockReservation.service'
+import { SalesPhase2Error } from '../types/salesPhase2'
 import { cancelCreditNoteNow } from './sales/creditNotes'
 import { postCloseRecords, revertCloseApproval } from '../services/closeAdjustments.service'
 import { MonthCloseError } from '../services/monthClose.service'
@@ -503,6 +506,7 @@ export async function handleDecision(req: Request, res: Response) {
       }
     }
 
+    let shortfall: any[] | undefined
     const transaction = db.transaction(() => {
       // Atomic status update with status = 'PENDING' to prevent double-approval race conditions
       const updateResult = db.prepare(`
@@ -526,7 +530,7 @@ export async function handleDecision(req: Request, res: Response) {
         req.user!.role, comment || '', decision, now)
 
       if (decision === 'APPROVED') {
-        executeApprovedAction(request, req.user!.userId, req.user!.email, now)
+        shortfall = executeApprovedAction(request, req.user!.userId, req.user!.email, now, req.user!.role)
       } else {
         revertReferenceStatus(request, req.user!.userId, now)
       }
@@ -546,9 +550,16 @@ export async function handleDecision(req: Request, res: Response) {
     } catch (e) {}
 
     const updated = db.prepare('SELECT * FROM approval_requests WHERE id = ? AND tenant_id = ?').get(req.params.id, tenantId)
-    res.json({ success: true, data: updated, message: `Request ${decision.toLowerCase()}` })
+    res.json({ success: true, data: updated, message: `Request ${decision.toLowerCase()}`, ...(shortfall ? { shortfall } : {}) })
   } catch (error) {
-    if (error instanceof SalesCancelError || error instanceof PurchaseCancelError || error instanceof PurchaseOrderUpdateError) {
+    if (error instanceof SalesCancelError || error instanceof SalesPhase2Error) {
+      // ทรานแซกชัน rollback แล้ว คำขอยัง PENDING — ส่ง status/code จริงของเหตุที่ไม่ผ่านให้หน้าจอแยกกรณี
+      return res.status(error.status || 409).json({
+        success: false, message: `อนุมัติไม่สำเร็จ: ${error.message}`, code: (error as any).code,
+        ...(error instanceof SalesPhase2Error && error.details ? { details: error.details } : {}),
+      })
+    }
+    if (error instanceof PurchaseCancelError || error instanceof PurchaseOrderUpdateError) {
       // ทรานแซกชัน rollback แล้ว คำขอยัง PENDING — ผู้อนุมัติเห็นเหตุผลแล้วปฏิเสธ/แก้ต้นเหตุได้
       return res.status((error as any).status === 404 ? 404 : 409).json({ success: false, message: `อนุมัติไม่สำเร็จ: ${error.message}` })
     }
@@ -568,7 +579,8 @@ export async function handleDecision(req: Request, res: Response) {
 }
 
 // Helper function to execute approved action
-function executeApprovedAction(request: any, executorId: string, executorName: string, now: string) {
+function executeApprovedAction(request: any, executorId: string, executorName: string, now: string, executorRole?: string): any[] | undefined {
+  let shortfall: any[] | undefined
   // Update approval request
   db.prepare(`
     UPDATE approval_requests SET 
@@ -600,17 +612,21 @@ function executeApprovedAction(request: any, executorId: string, executorName: s
     // Receipt approved - mark as confirmed
     db.prepare("UPDATE receipts SET status = 'CONFIRMED', updated_at = ? WHERE id = ? AND tenant_id = ?")
       .run(now, request.reference_id, request.tenant_id)
+  } else if (request.reference_type === 'sales_orders' && request.module_type === 'doc_edit') {
+    // แก้รายการ SO ที่ยืนยันแล้ว (ลดยอด): payload = { before, update } — ลงมือด้วย service เดียวกับตอนทำเอง
+    // ตรวจสถานะ/ใบส่งของ/มัดจำซ้ำเอง ถ้าเปลี่ยนไประหว่างรอ → SalesPhase2Error → rollback คำขอยัง PENDING
+    const stored = request.payload ? JSON.parse(request.payload) : null
+    if (stored?.update) {
+      shortfall = applyConfirmedSOEdit(request.tenant_id, request.reference_id,
+        { userId: executorId, role: executorRole, email: executorName }, stored.update, request.id).shortfall
+    }
   } else if (request.reference_type === 'sales_orders') {
-    // เฉพาะ SO ที่ยังรออนุมัติอยู่ — SO ที่ถูกยกเลิกระหว่างรอ ต้องไม่ถูกปลุกกลับมาเป็น CONFIRMED + ตัดสต็อก
-    const confirmed = db.prepare("UPDATE sales_orders SET status = 'CONFIRMED', approved_by = ?, updated_at = ? WHERE id = ? AND tenant_id = ? AND status = 'PENDING_APPROVAL'")
-      .run(executorId, now, request.reference_id, request.tenant_id)
-    // เดิมส่ง soNumber เป็น '' ทำให้ stock_movements บันทึก reference เป็น 'SO: ' เปล่าๆ —
-    // soStockAlreadyDeducted() (เช็คก่อนตัดซ้ำ) และ restoreStockForSO ที่อื่นในระบบต่างก็ match
-    // ด้วย 'SO: <เลขที่จริง>' ทั้งนั้น เลขว่างจึงทำให้กลไกกันตัดซ้ำ/คืนสต็อกใช้ไม่ได้กับ SO ที่ผ่านมาทางนี้
-    const soRow = db.prepare('SELECT so_number FROM sales_orders WHERE id = ? AND tenant_id = ?')
-      .get(request.reference_id, request.tenant_id) as any
-    if (confirmed.changes > 0 && soRow && !soStockAlreadyDeducted(request.tenant_id, soRow.so_number)) {
-      try { deductStockForSO(request.tenant_id, request.reference_id, soRow.so_number) } catch(e) { console.error('deductStock on approval:', e) }
+    // เฉพาะ SO ที่ยังรออนุมัติอยู่ — SO ที่ถูกยกเลิกระหว่างรอ ต้องไม่ถูกปลุกกลับมาเป็น CONFIRMED
+    // ยืนยัน = จองสต็อก ไม่ตัดสต็อก ไม่บล็อกเมื่อของไม่พอ (ตัดตอนยืนยันใบส่งของ) — ส่วนขาดคืนให้หน้าจอเสนอสั่งผลิต
+    const so = db.prepare('SELECT status FROM sales_orders WHERE id = ? AND tenant_id = ?').get(request.reference_id, request.tenant_id) as any
+    if (so?.status === 'PENDING_APPROVAL') {
+      db.prepare("UPDATE sales_orders SET approved_by = ? WHERE id = ? AND tenant_id = ?").run(executorId, request.reference_id, request.tenant_id)
+      shortfall = confirmAndReserveSalesOrder(request.tenant_id, request.reference_id, executorId).shortfall
     }
   } else if (request.reference_type === 'purchase_orders') {
     // หมวด "แก้ไขเอกสารที่ออกไปแล้ว": payload เก็บเป็น { before, update } ตอนสร้างคำขอ
@@ -678,7 +694,8 @@ function executeApprovedAction(request: any, executorId: string, executorName: s
       comment, old_status, new_status, created_at)
     VALUES (?, ?, ?, 'EXECUTE', ?, ?, 'SYSTEM', ?, 'APPROVED', 'EXECUTED', ?)
   `).run(generateId(), request.tenant_id, request.id, executorId, executorName,
-    'Action executed after approval', now)
+    shortfall?.length ? `Action executed after approval; shortfall: ${JSON.stringify(shortfall)}` : 'Action executed after approval', now)
+  return shortfall
 }
 
 // อนุมัติคำขอยกเลิกเอกสารขาย → ยกเลิกจริงด้วย executor ตัวเดียวกับที่ ADMIN ใช้ตอนกดเอง
@@ -687,8 +704,10 @@ function executeSalesCancel(request: any, executorId: string) {
   const tenantId = request.tenant_id
   const refId = request.reference_id
   switch (payload.kind) {
-    case 'sales_order': cancelSalesOrderNow(tenantId, refId); break
-    case 'invoice': cancelInvoiceNow(tenantId, refId); break
+    case 'sales_order': cancelSalesOrderNow(tenantId, refId, { actorUserId: executorId, reason: payload.reason || undefined, excessAdvanceAction: payload.excessAdvanceAction }); break
+    case 'invoice': cancelInvoiceNow(tenantId, refId, executorId); break
+    case 'delivery_order': cancelDeliveryOrderNow(tenantId, refId, executorId, payload.reason || ''); break
+    case 'advance_receipt': voidAdvanceReceiptNow(tenantId, refId, executorId, payload.reason || ''); break
     case 'receipt': voidReceiptNow(tenantId, refId); break
     case 'credit_note': cancelCreditNoteNow(tenantId, refId, executorId); break
     default: throw new SalesCancelError(400, `ไม่รู้จักชนิดเอกสารที่ขอยกเลิก (${payload.kind})`)

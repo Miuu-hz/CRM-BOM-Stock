@@ -53,8 +53,9 @@ function setup() {
 }
 
 const qtyOf = (stockId: string) => (db.prepare('SELECT quantity FROM stock_items WHERE id = ?').get(stockId) as any).quantity
-const outMoves = (t: string, soNumber: string) =>
-  db.prepare("SELECT * FROM stock_movements WHERE tenant_id = ? AND type = 'OUT' AND reference = ?").all(t, 'SO: ' + soNumber) as any[]
+// Sales Phase 2: ตัดสต็อกตอนยืนยันใบส่งของ — reference = 'DO: <เลขใบส่งของ>'
+const outMoves = (t: string, doNumber: string) =>
+  db.prepare("SELECT * FROM stock_movements WHERE tenant_id = ? AND type = 'OUT' AND reference = ?").all(t, 'DO: ' + doNumber) as any[]
 
 afterEach(() => {
   for (const t of tenants.splice(0)) {
@@ -89,45 +90,50 @@ describe('สายขายทั้งเส้น — กดทีละป�
       'ใบเสนอราคาต้องถูกปิดเป็น ACCEPTED อัตโนมัติ').toBe('ACCEPTED')
     expect(qtyOf(s.stockId), 'ยังไม่ยืนยัน ของต้องยังอยู่ครบ').toBe(100)
 
-    // ── 3. ยืนยัน → ตัดสต็อกที่นี่ที่เดียว ────────────────────────────────────
+    // ── 3. ยืนยัน → จองสต็อก (Sales Phase 2: ไม่ตัดสต็อก ไม่ลงต้นทุน) ───────────────
     const confirm = await s.auth(request(app).put(`/api/sales-orders/${soId}/status`)).send({ status: 'CONFIRMED' })
     expect(confirm.status).toBe(200)
-    expect(qtyOf(s.stockId), 'ยืนยันแล้วต้องตัด 10').toBe(90)
-    expect(outMoves(s.tenantId, soNumber), 'รายการตัดออกต้องมีใบเดียว').toHaveLength(1)
+    expect(qtyOf(s.stockId), 'ยืนยันแล้วแค่จอง ของต้องยังอยู่ครบ').toBe(100)
+    expect((db.prepare('SELECT reserved_qty FROM sales_order_items WHERE sales_order_id = ?').get(soId) as any).reserved_qty).toBe(10)
+    expect(db.prepare("SELECT COUNT(*) c FROM stock_movements WHERE tenant_id = ? AND type = 'OUT'").get(s.tenantId)).toEqual({ c: 0 })
 
     // ── 4. กำลังดำเนินการ / พร้อมส่ง — ต้องไม่แตะสต็อก ──────────────────────────
     for (const st of ['PROCESSING', 'READY']) {
       const r = await s.auth(request(app).put(`/api/sales-orders/${soId}/status`)).send({ status: st })
       expect(r.status, st).toBe(200)
     }
-    expect(qtyOf(s.stockId), 'เปลี่ยนสถานะกลางทางต้องไม่แตะสต็อก').toBe(90)
+    expect(qtyOf(s.stockId), 'เปลี่ยนสถานะกลางทางต้องไม่แตะสต็อก').toBe(100)
 
-    // ── 5. ส่งของแล้ว → ต้องได้ใบส่งของอัตโนมัติ และห้ามตัดซ้ำ ────────────────────
-    const delivered = await s.auth(request(app).put(`/api/sales-orders/${soId}/status`)).send({ status: 'DELIVERED' })
-    expect(delivered.status).toBe(200)
+    // ── 5. ส่งของ: กด DELIVERED ที่ SO ตรง ๆ ไม่ได้ → ออกใบส่งของ (ยังไม่ตัดสต็อก) ─────────
+    // Sales Phase 2: เดิม DELIVERED ที่ SO ออก DO ให้อัตโนมัติ — ตอนนี้ต้องผ่านใบส่งของ
+    const blocked = await s.auth(request(app).put(`/api/sales-orders/${soId}/status`)).send({ status: 'DELIVERED' })
+    expect(blocked.status).toBe(409)
+    expect(blocked.body.code).toBe('USE_DELIVERY_ORDER')
+    const created = await s.auth(request(app).post(`/api/sales-orders/${soId}/delivery-orders`)).send({})
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
     const dos = db.prepare('SELECT * FROM delivery_orders WHERE sales_order_id = ?').all(soId) as any[]
-    expect(dos, 'กดส่งของแล้วต้องได้ใบส่งของ 1 ใบ ไม่ต้องไปสร้างเอง').toHaveLength(1)
+    expect(dos, 'ต้องได้ใบส่งของ 1 ใบ').toHaveLength(1)
     expect(dos[0].status).toBe('SHIPPED')
-    expect(qtyOf(s.stockId), 'ออกใบส่งของแล้วห้ามตัดซ้ำ').toBe(90)
+    expect(qtyOf(s.stockId), 'ออกใบส่งของยังไม่ตัดสต็อก').toBe(100)
 
-    // ── 6. หน้างานกดรับของ (ใบส่งของ → DELIVERED) — ยังห้ามตัดซ้ำ ────────────────
+    // ── 6. หน้างานยืนยันส่งของ (ใบส่งของ → DELIVERED) = ตัดสต็อก + ต้นทุน + ออกใบแจ้งหนี้ ──
     const doDone = await s.auth(request(app).put(`/api/delivery-orders/${dos[0].id}/status`)).send({ status: 'DELIVERED' })
-    expect(doDone.status).toBe(200)
-    expect(qtyOf(s.stockId), 'รับของแล้วก็ยังห้ามตัดซ้ำ').toBe(90)
-    expect(outMoves(s.tenantId, soNumber), 'ตลอดสายต้องมีรายการตัดออกใบเดียว').toHaveLength(1)
+    expect(doDone.status, JSON.stringify(doDone.body)).toBe(200)
+    expect(qtyOf(s.stockId), 'ยืนยันส่งของตัดสต็อก 10').toBe(90)
+    expect(outMoves(s.tenantId, dos[0].do_number), 'ตลอดสายต้องมีรายการตัดออกใบเดียว').toHaveLength(1)
     expect((db.prepare('SELECT delivered_qty FROM sales_order_items WHERE sales_order_id = ?').get(soId) as any).delivered_qty,
       'จำนวนที่ส่งแล้วต้องถูกบันทึก').toBe(10)
+    expect((db.prepare('SELECT reserved_qty FROM sales_order_items WHERE sales_order_id = ?').get(soId) as any).reserved_qty, 'ส่งแล้วคืนการจอง').toBe(0)
 
-    // ── 7. ใบแจ้งหนี้ → ลงบัญชีครั้งเดียว และต้องดุล ────────────────────────────
-    const inv = await s.auth(request(app).post('/api/invoices')).send({ salesOrderId: soId })
-    expect(inv.status, 'ออกใบแจ้งหนี้').toBe(201)
+    // ── 7. ใบแจ้งหนี้ออกเองตอนยืนยัน DO → ลงบัญชีครั้งเดียว และต้องดุล ───────────────
+    const invs = db.prepare("SELECT * FROM invoices WHERE sales_order_id = ? AND status != 'CANCELLED'").all(soId) as any[]
+    expect(invs, 'ยืนยันใบส่งของต้องได้ใบแจ้งหนี้ 1 ใบ ไม่ต้องไปสร้างเอง').toHaveLength(1)
+    const inv = { body: { data: invs[0] } }
     const entries = db.prepare('SELECT * FROM journal_entries WHERE tenant_id = ?').all(s.tenantId) as any[]
-    // ต้นทุนขายไม่ได้ฝังอยู่ในใบแจ้งหนี้แล้ว — ลงแยกตั้งแต่ตอนตัดสต็อก (SO_COGS) เพื่อไม่ให้
-    // สต็อกในงบสูงเกินจริงระหว่างส่งของกับวางบิล นับแยกตามชนิดแทนการนับใบรวม ๆ
+    // ต้นทุนขายไม่ได้ฝังอยู่ในใบแจ้งหนี้ — ลงแยกตอนตัดสต็อก (SO_COGS) นับแยกตามชนิดแทนการนับใบรวม ๆ
     // จะจับ "ลงซ้ำ" ได้จริง ไม่ใช่แค่จับว่าจำนวนเปลี่ยน
     expect(byRefType(entries), 'ต้นทุนขาย 1 ใบ + ใบแจ้งหนี้ 1 ใบ ห้ามมีใบซ้ำ').toEqual({ SO_COGS: 1, INVOICE: 1 })
     expect(entries.every(e => e.total_debit === e.total_credit), 'ทุกใบต้องดุล').toBe(true)
-    expect(qtyOf(s.stockId), 'ออกใบแจ้งหนี้ต้องไม่แตะสต็อก').toBe(90)
 
     // ── 8. รับชำระ → ใบเสร็จ + ปิดยอดค้าง ──────────────────────────────────────
     const rc = await s.auth(request(app).post('/api/receipts')).send({
@@ -159,24 +165,29 @@ describe('สายขายทั้งเส้น — กดทีละป�
     console.log([
       '  ── สรุปสายขาย ──',
       `  ใบเสนอราคา ${qt.body.data.quotation_number} → ${soNumber} → ${dos[0].do_number} → ${inv.body.data.invoice_number} → ${rc.body.data.receipt.receipt_number}`,
-      `  สต็อก 100 → ${qtyOf(s.stockId)} · รายการตัดออก ${outMoves(s.tenantId, soNumber).length} ใบ · สมุดรายวัน ${entries.length} ใบ`,
+      `  สต็อก 100 → ${qtyOf(s.stockId)} · รายการตัดออก ${outMoves(s.tenantId, dos[0].do_number).length} ใบ · สมุดรายวัน ${entries.length} ใบ`,
     ].join('\n'))
   })
 
-  it('ยกเลิกคำสั่งขายที่ยืนยันแล้ว → ของกลับเข้าคลังครบ ไม่คืนซ้ำ', async () => {
+  it('ยกเลิกคำสั่งขายที่ยืนยันแล้ว (ยังไม่ส่งของ) → ปล่อยการจอง ไม่มีของให้คืน และยกเลิกซ้ำไม่กระทบ', async () => {
     const s = setup()
     const line = { productId: s.stockId, productName: 'สินค้าทดสอบ', quantity: 10, unit: 'pcs', unitPrice: 100 }
     const so = await s.auth(request(app).post('/api/sales-orders')).send({ customerId: s.customerId, items: [line], taxRate: 7 })
     const soId = so.body.data.id
+    const reserved = () => (db.prepare('SELECT reserved_qty FROM sales_order_items WHERE sales_order_id = ?').get(soId) as any).reserved_qty
 
+    // Sales Phase 2: ยืนยัน = จองอย่างเดียว สต็อกจริงไม่ขยับ
     await s.auth(request(app).put(`/api/sales-orders/${soId}/status`)).send({ status: 'CONFIRMED' })
-    expect(qtyOf(s.stockId)).toBe(90)
+    expect(qtyOf(s.stockId)).toBe(100)
+    expect(reserved()).toBe(10)
 
     await s.auth(request(app).put(`/api/sales-orders/${soId}/status`)).send({ status: 'CANCELLED' })
-    expect(qtyOf(s.stockId), 'ยกเลิกแล้วของต้องกลับมาครบ').toBe(100)
+    expect(qtyOf(s.stockId), 'ไม่เคยตัด จึงไม่คืน ของต้องไม่งอก').toBe(100)
+    expect(reserved(), 'ยกเลิกแล้วปล่อยการจอง').toBe(0)
 
     // ยิงซ้ำ — ของต้องไม่งอก
     await s.auth(request(app).put(`/api/sales-orders/${soId}/status`)).send({ status: 'CANCELLED' })
     expect(qtyOf(s.stockId), 'ยกเลิกซ้ำต้องไม่คืนของซ้ำ').toBe(100)
+    expect(db.prepare("SELECT COUNT(*) c FROM stock_movements WHERE tenant_id = ? AND type = 'RETURN'").get(s.tenantId)).toEqual({ c: 0 })
   })
 })

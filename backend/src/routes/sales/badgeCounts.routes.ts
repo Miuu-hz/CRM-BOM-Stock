@@ -17,7 +17,7 @@ router.get('/badge-counts', async (req: Request, res: Response) => {
     ).get(tenantId) as any).cnt as number
 
     const orders = (db.prepare(
-      `SELECT COUNT(*) as cnt FROM sales_orders WHERE tenant_id = ? AND status IN ('PROCESSING', 'READY')`
+      `SELECT COUNT(*) as cnt FROM sales_orders WHERE tenant_id = ? AND status IN ('PROCESSING', 'READY', 'PARTIAL')`
     ).get(tenantId) as any).cnt as number
 
     const deliveryOrders = (db.prepare(

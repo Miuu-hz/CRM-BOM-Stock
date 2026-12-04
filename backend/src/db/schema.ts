@@ -3,6 +3,12 @@ export function applySchema(db: any): void {
   // สร้างตารางทั้งหมดที่ระบบใช้ (better-sqlite3)
   // ============================================
   db.exec(`
+    -- ==================== MIGRATION MARKERS ====================
+    CREATE TABLE IF NOT EXISTS _migrations (
+      key TEXT PRIMARY KEY,
+      applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     -- ==================== USERS ====================
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
@@ -423,14 +429,21 @@ export function applySchema(db: any): void {
       so_number TEXT NOT NULL,
       quotation_id TEXT,
       customer_id TEXT NOT NULL,
+      customer_po_number TEXT,
       order_date TEXT DEFAULT CURRENT_TIMESTAMP,
       delivery_date TEXT,
       due_date TEXT,
       subtotal REAL DEFAULT 0,
       discount_amount REAL DEFAULT 0,
+      extra_charge_amount REAL DEFAULT 0,
+      extra_charge_label TEXT,
       tax_rate REAL DEFAULT 0,
+      vat_inclusive INTEGER DEFAULT 0,
       tax_amount REAL DEFAULT 0,
       total_amount REAL DEFAULT 0,
+      legacy_stock_deducted INTEGER NOT NULL DEFAULT 0,
+      advance_received_amount REAL NOT NULL DEFAULT 0,
+      advance_applied_amount REAL NOT NULL DEFAULT 0,
       status TEXT DEFAULT 'DRAFT',
       payment_status TEXT DEFAULT 'UNPAID',
       notes TEXT,
@@ -447,16 +460,22 @@ export function applySchema(db: any): void {
       id TEXT PRIMARY KEY,
       tenant_id TEXT,
       sales_order_id TEXT NOT NULL,
-      product_id TEXT NOT NULL,
+      stock_item_id TEXT,
+      product_id TEXT,
+      product_name TEXT,
       quotation_item_id TEXT,
       quantity REAL DEFAULT 0,
       delivered_qty REAL DEFAULT 0,
+      reserved_qty REAL NOT NULL DEFAULT 0,
+      invoiced_qty REAL NOT NULL DEFAULT 0,
+      unit TEXT,
       unit_price REAL DEFAULT 0,
       discount_percent REAL DEFAULT 0,
       total_price REAL DEFAULT 0,
       issued_unit_cost REAL,             -- ต้นทุนต่อหน่วยฐาน ณ วินาทีตัดสต็อกจริง (deductStockForSO) ไม่ใช่ unit_cost ปัจจุบันที่เปลี่ยนได้ตลอด
       notes TEXT,
       FOREIGN KEY (sales_order_id) REFERENCES sales_orders(id) ON DELETE CASCADE,
+      FOREIGN KEY (stock_item_id) REFERENCES stock_items(id),
       -- ไม่มี FK ของ product_id: products เป็นแคตตาล็อกตาย ของจริงอยู่ที่ stock_items
       FOREIGN KEY (quotation_item_id) REFERENCES quotation_items(id)
     );
@@ -486,12 +505,15 @@ export function applySchema(db: any): void {
       id TEXT PRIMARY KEY,
       tenant_id TEXT,
       delivery_order_id TEXT NOT NULL,
-      sales_order_item_id TEXT NOT NULL,
+      sales_order_item_id TEXT,
       -- product_id ว่างได้และไม่ผูก products: ของที่ขายจริงอยู่ในตาราง stock_items
       -- และแถวขาย 661/685 แถวมี product_id เป็น NULL ตัวสินค้าหาเอาจาก
       -- sales_order_item_id -> sales_order_items.stock_item_id แทน (โรคเดียวกับ credit_note_items)
       product_id TEXT,
       quantity REAL DEFAULT 0,
+      base_qty REAL,
+      unit_price REAL DEFAULT 0,
+      discount_percent REAL DEFAULT 0,
       notes TEXT,
       FOREIGN KEY (delivery_order_id) REFERENCES delivery_orders(id) ON DELETE CASCADE,
       FOREIGN KEY (sales_order_item_id) REFERENCES sales_order_items(id)
@@ -504,14 +526,22 @@ export function applySchema(db: any): void {
       tenant_id TEXT,
       invoice_number TEXT NOT NULL,
       sales_order_id TEXT,
+      delivery_order_id TEXT,
       pos_bill_id TEXT,
       customer_id TEXT NOT NULL,
       invoice_date TEXT DEFAULT CURRENT_TIMESTAMP,
       due_date TEXT,
       subtotal REAL DEFAULT 0,
       discount_amount REAL DEFAULT 0,
+      extra_charge_amount REAL DEFAULT 0,
+      extra_charge_label TEXT,
       tax_rate REAL DEFAULT 7,
+      vat_inclusive INTEGER DEFAULT 0,
       tax_amount REAL DEFAULT 0,
+      gross_tax_amount REAL,
+      advance_applied_amount REAL NOT NULL DEFAULT 0,
+      advance_base_amount REAL NOT NULL DEFAULT 0,
+      advance_vat_amount REAL NOT NULL DEFAULT 0,
       total_amount REAL DEFAULT 0,
       paid_amount REAL DEFAULT 0,
       balance_amount REAL DEFAULT 0,
@@ -532,13 +562,17 @@ export function applySchema(db: any): void {
       id TEXT PRIMARY KEY,
       tenant_id TEXT,
       invoice_id TEXT NOT NULL,
-      sales_order_item_id TEXT NOT NULL,
-      product_id TEXT NOT NULL,
+      sales_order_item_id TEXT,
+      delivery_order_item_id TEXT,
+      stock_item_id TEXT,
+      product_id TEXT,
+      product_name TEXT,
       quantity REAL DEFAULT 0,
       unit_price REAL DEFAULT 0,
       total_price REAL DEFAULT 0,
       FOREIGN KEY (invoice_id) REFERENCES invoices(id) ON DELETE CASCADE,
-      FOREIGN KEY (sales_order_item_id) REFERENCES sales_order_items(id)
+      FOREIGN KEY (sales_order_item_id) REFERENCES sales_order_items(id),
+      FOREIGN KEY (stock_item_id) REFERENCES stock_items(id)
       -- ไม่มี FK ของ product_id: products เป็นแคตตาล็อกตาย ของจริงอยู่ที่ stock_items
     );
 
@@ -594,12 +628,91 @@ export function applySchema(db: any): void {
       FOREIGN KEY (sales_order_item_id) REFERENCES sales_order_items(id)
     );
 
+    -- ==================== SALES PHASE 2 + 3 (Edit Logs & Advance Receipts) ====================
+    CREATE TABLE IF NOT EXISTS sales_order_edit_logs (
+      id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      sales_order_id TEXT NOT NULL,
+      edited_by TEXT NOT NULL,
+      edited_by_name TEXT,
+      edited_at TEXT NOT NULL DEFAULT (datetime('now')),
+      approval_request_id TEXT,
+      change_direction TEXT NOT NULL CHECK (change_direction IN ('UP', 'DOWN', 'SAME')),
+      old_total REAL NOT NULL,
+      new_total REAL NOT NULL,
+      reason TEXT,
+      before_json TEXT NOT NULL,
+      after_json TEXT NOT NULL,
+      FOREIGN KEY (sales_order_id) REFERENCES sales_orders(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_so_edit_logs_so
+      ON sales_order_edit_logs(tenant_id, sales_order_id, edited_at DESC);
+
+    CREATE TABLE IF NOT EXISTS advance_receipts (
+      id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      advance_number TEXT NOT NULL,
+      sales_order_id TEXT NOT NULL,
+      customer_id TEXT NOT NULL,
+      receipt_date TEXT NOT NULL,
+      payment_method TEXT NOT NULL CHECK (payment_method IN ('CASH', 'TRANSFER', 'BANK_TRANSFER', 'CHEQUE', 'CREDIT_CARD', 'QR', 'PROMPTPAY')),
+      payment_reference TEXT,
+      bank_account_id TEXT,
+      subtotal_amount REAL NOT NULL,
+      tax_rate REAL NOT NULL DEFAULT 7,
+      vat_inclusive INTEGER NOT NULL DEFAULT 1,
+      tax_amount REAL NOT NULL DEFAULT 0,
+      total_amount REAL NOT NULL,
+      applied_amount REAL NOT NULL DEFAULT 0,
+      credited_amount REAL NOT NULL DEFAULT 0,
+      remaining_amount REAL NOT NULL,
+      remaining_base REAL NOT NULL,
+      remaining_vat REAL NOT NULL,
+      status TEXT NOT NULL DEFAULT 'ISSUED'
+        CHECK (status IN ('ISSUED', 'PARTIAL_APPLIED', 'APPLIED', 'CREDITED', 'CANCELLED')),
+      journal_entry_id TEXT,
+      cancel_reason TEXT,
+      cancelled_at TEXT,
+      cancelled_by TEXT,
+      notes TEXT,
+      created_by TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(tenant_id, advance_number),
+      FOREIGN KEY (sales_order_id) REFERENCES sales_orders(id),
+      FOREIGN KEY (customer_id) REFERENCES customers(id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_adv_receipts_so
+      ON advance_receipts(tenant_id, sales_order_id, status);
+
+    CREATE TABLE IF NOT EXISTS advance_applications (
+      id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      advance_receipt_id TEXT NOT NULL,
+      sales_order_id TEXT NOT NULL,
+      invoice_id TEXT NOT NULL,
+      applied_base REAL NOT NULL,
+      applied_vat REAL NOT NULL,
+      applied_total REAL NOT NULL,
+      journal_entry_id TEXT,
+      status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'REVERSED')),
+      reversed_at TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (advance_receipt_id) REFERENCES advance_receipts(id),
+      FOREIGN KEY (invoice_id) REFERENCES invoices(id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_adv_apps_invoice ON advance_applications(tenant_id, invoice_id, status);
+    CREATE INDEX IF NOT EXISTS idx_adv_apps_adv ON advance_applications(tenant_id, advance_receipt_id, status);
+
     -- ==================== CREDIT NOTES ====================
     CREATE TABLE IF NOT EXISTS credit_notes (
       id TEXT PRIMARY KEY,
       tenant_id TEXT,
       cn_number TEXT NOT NULL,
-      invoice_id TEXT NOT NULL,
+      invoice_id TEXT,
+      advance_receipt_id TEXT,
+      sales_order_id TEXT,
+      settlement_choice TEXT CHECK (settlement_choice IS NULL OR settlement_choice IN ('AR_OFFSET', 'CUSTOMER_CREDIT', 'REFUND')),
       customer_id TEXT NOT NULL,
       credit_date TEXT DEFAULT CURRENT_TIMESTAMP,
       reason TEXT NOT NULL,
@@ -608,14 +721,17 @@ export function applySchema(db: any): void {
       tax_rate REAL DEFAULT 7,
       tax_amount REAL DEFAULT 0,
       total_amount REAL DEFAULT 0,
+      balance_applied REAL,
       status TEXT DEFAULT 'DRAFT',
       notes TEXT,
       created_by TEXT,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (invoice_id) REFERENCES invoices(id),
+      FOREIGN KEY (advance_receipt_id) REFERENCES advance_receipts(id),
       FOREIGN KEY (customer_id) REFERENCES customers(id),
-      UNIQUE(tenant_id, cn_number)
+      UNIQUE(tenant_id, cn_number),
+      CHECK (invoice_id IS NOT NULL OR advance_receipt_id IS NOT NULL)
     );
 
     CREATE TABLE IF NOT EXISTS credit_note_items (
@@ -1710,7 +1826,9 @@ export function applySchema(db: any): void {
       id TEXT PRIMARY KEY,
       tenant_id TEXT NOT NULL,
       ref_type TEXT NOT NULL CHECK(ref_type IN ('RECEIPT', 'SUPPLIER_PAYMENT', 'POS_PAYMENT', 'INVOICE',
-        'PURCHASE_REQUEST', 'PURCHASE_ORDER', 'GOODS_RECEIPT', 'PURCHASE_INVOICE', 'STOCK_ADJUSTMENT')),
+        'PURCHASE_REQUEST', 'PURCHASE_ORDER', 'GOODS_RECEIPT', 'PURCHASE_INVOICE', 'STOCK_ADJUSTMENT',
+        'JOURNAL_ENTRY', 'TAX_PERIOD', 'TRAINING_RECORD', 'ASSET_LOAN', 'EMPLOYEE_DOCUMENT', 'DISCIPLINARY_RECORD',
+        'AP_PAYMENT', 'BILL', 'POS_SALE', 'ADVANCE_RECEIPT')),
       ref_id TEXT NOT NULL,
       file_path TEXT NOT NULL,
       original_name TEXT NOT NULL,
@@ -1893,4 +2011,20 @@ export function applySchema(db: any): void {
     CREATE INDEX IF NOT EXISTS idx_customer_offset_lines_inv ON customer_offset_lines(tenant_id, invoice_id);
 
   `)
+
+  // Indexes on columns added to existing tables in Sales Phase 2+3: wrapped in try/catch
+  // so an existing pre-migration DB (where CREATE TABLE IF NOT EXISTS above is a no-op)
+  // does not fail before runMigrations() adds those columns.
+  try {
+    db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_active_do
+        ON invoices(tenant_id, delivery_order_id)
+        WHERE delivery_order_id IS NOT NULL AND status != 'CANCELLED';
+      CREATE INDEX IF NOT EXISTS idx_soi_tenant_stock_reserved
+        ON sales_order_items(tenant_id, stock_item_id)
+        WHERE reserved_qty > 0;
+      CREATE INDEX IF NOT EXISTS idx_credit_notes_advance
+        ON credit_notes(advance_receipt_id);
+    `)
+  } catch { /* columns will be added by runMigrations() on existing DBs */ }
 }

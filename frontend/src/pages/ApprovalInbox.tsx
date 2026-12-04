@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import approvalService, { type ApprovalRequest, type ApprovalStatus, decidedBy } from '../services/approval.service'
 import PurchaseOrderCompare from '../components/approval/PurchaseOrderCompare'
+import SalesOrderCompare from '../components/approval/SalesOrderCompare'
 
 type Decision = 'APPROVED' | 'REJECTED'
 type Tab = 'pending' | 'mine' | 'history'
@@ -351,6 +352,8 @@ function DetailModal({ req, onApprove, onReject, actionLoading, onClose }: Detai
   const diffRows = buildDiff(before, payload)
   // เทียบเต็มใบได้เฉพาะคำขอแก้เอกสาร — ปรับสต็อก/ยกเลิกบิลเป็น "การกระทำ" ไม่มีของเดิมให้เทียบ
   const isPoEdit = req.reference_type === 'purchase_orders' && !!before?.header && !!payload
+  const isSoEdit = req.reference_type === 'sales_orders' && !!before?.header && !!payload
+  const isDocCompare = isPoEdit || isSoEdit
   const decided = decidedBy(req)
 
   return (
@@ -414,11 +417,17 @@ function DetailModal({ req, onApprove, onReject, actionLoading, onClose }: Detai
                   before={before}
                   update={payload}
                 />
+              ) : isSoEdit ? (
+                <SalesOrderCompare
+                  soNumber={doc?.so_number || before?.header?.so_number}
+                  before={before}
+                  update={payload}
+                />
               ) : (
                 <DocumentCard referenceType={req.reference_type} doc={doc} />
               )}
 
-              {!isPoEdit && diffRows.length > 0 && (
+              {!isDocCompare && diffRows.length > 0 && (
                 <div className="space-y-2">
                   <p className="text-xs font-semibold text-[var(--fg-3)] uppercase tracking-wide">การเปลี่ยนแปลงที่ขอ</p>
                   <div className="border border-[var(--border)] rounded-lg overflow-hidden">

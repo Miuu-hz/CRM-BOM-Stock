@@ -20,9 +20,11 @@ describe('Sales.tsx — SO status PARTIAL ต้องไม่เป็นท�
     expect(block).toMatch(/PARTIAL:\s*\{\s*status:\s*'DELIVERED'/)
   })
 
-  it('nextStatus/nextLabel (ปุ่มเดินสถานะในโมดัลรายละเอียด SO) ต้องมีทางออกจาก PARTIAL', () => {
-    expect(SRC).toMatch(/const nextStatus: Record<string, string> = \{[^}]*PARTIAL: 'DELIVERED'/)
+  it('โมดัลรายละเอียด SO: PARTIAL ต้องมีทางออก — SO ใหม่ออก DO ส่วนที่เหลือ, SO เก่า (legacy) เดินสถานะ DELIVERED เองได้', () => {
+    // Sales Phase 2: สถานะส่งของขับด้วยการยืนยัน DO เท่านั้น — ปุ่มเดินสถานะมือเหลือไว้ให้ SO legacy
+    expect(SRC).toMatch(/if \(legacySO\) \{ nextStatus\.READY = 'DELIVERED'; nextStatus\.PARTIAL = 'DELIVERED' \}/)
     expect(SRC).toMatch(/const nextLabel: Record<string, string> = \{[^}]*PARTIAL:/)
+    expect(SRC).toMatch(/const canCreateDO = [^\n]*'PARTIAL'[^\n]*remainingToDeliver > 0/)
   })
 
   it('ปุ่ม "สร้างใบแจ้งหนี้" ต้องเปิดให้ SO สถานะ PARTIAL ด้วย ไม่ใช่แค่ READY/DELIVERED', () => {
@@ -33,9 +35,10 @@ describe('Sales.tsx — SO status PARTIAL ต้องไม่เป็นท�
 })
 
 describe('Sales.tsx — ปุ่ม "ออกใบส่งของ" ในโมดัลรายละเอียด SO', () => {
-  it('เรียก endpoint ที่ backend เพิ่งเพิ่ม และไม่เสนอปุ่มซ้ำถ้ามีใบส่งของแล้ว', () => {
-    expect(SRC).toContain("/delivery-order")
-    expect(SRC).toContain('hasDeliveryOrder')
+  it('ออก DO ได้หลายใบต่อ SO (ส่งบางส่วน) — เสนอปุ่มเฉพาะเมื่อยังมีของค้างส่ง ผ่านโมดัล CreateOrConfirmDOModal', () => {
+    expect(SRC).toContain('<CreateOrConfirmDOModal mode="create"')
+    expect(SRC).toMatch(/const remainingToDeliver = /)
+    expect(SRC).toMatch(/\{canCreateDO && \(/)
   })
 })
 

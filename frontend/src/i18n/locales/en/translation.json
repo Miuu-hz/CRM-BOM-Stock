@@ -1488,7 +1488,8 @@
       "partialPaid": "Partial paid",
       "pendingApproval": "Pending approval",
       "delivered": "Delivered",
-      "shipped": "Shipped"
+      "shipped": "Shipped",
+      "confirmedReserved": "Confirmed · stock reserved"
     },
     "toast": {
       "selectSOFirst": "Create invoice: select SO from sales orders first",
@@ -1988,7 +1989,8 @@
       "delivery": "Delivery",
       "invoice": "Invoice",
       "receipt": "Collected",
-      "outstanding": "{{amount}} still uncollected — this deal is not closed"
+      "outstanding": "{{amount}} still uncollected — this deal is not closed",
+      "advance": "Advance (ADV)"
     },
     "nextStep": {
       "soCreated": "Sales order created",
@@ -2038,6 +2040,202 @@
       "docTrail": "Document trail",
       "linkedWorkOrders": "Linked work orders",
       "pendingApprovalBanner": "Waiting for approver"
+    },
+    "do": {
+      "err": {
+        "empty": "Enter a quantity to deliver for at least 1 line"
+      },
+      "toast": {
+        "confirmed": "Delivery confirmed",
+        "created": "Delivery order created",
+        "failed": "Delivery order action failed"
+      },
+      "confirmTitle": "Confirm Delivery",
+      "createTitle": "Create Delivery Order",
+      "submitConfirm": "Confirm delivery",
+      "submitCreate": "Create delivery order",
+      "stockShort": "Physical stock on hand is not enough to deliver",
+      "need": "Need",
+      "onHand": "On hand",
+      "short": "Short",
+      "lines": "Quantity delivered this time",
+      "noRemaining": "Nothing left to deliver",
+      "inDo": "In delivery order",
+      "remaining": "Remaining",
+      "date": "Delivery date",
+      "driver": "Driver",
+      "plate": "Vehicle plate",
+      "notes": "Notes",
+      "autoConfirm": "Create and confirm delivery now",
+      "autoConfirmHint": "Deducts stock and issues the invoice immediately. If unchecked, this happens when you confirm later.",
+      "backorder": "Keep the undelivered part as backorder (create a backorder delivery)",
+      "summary": "Summary before confirming",
+      "notYet": "This delivery order has not deducted stock or issued an invoice yet. That happens when you confirm delivery.",
+      "sumStock": "Stock to deduct",
+      "legacy": "Legacy order: stock already deducted, it will not be deducted again",
+      "sumInvoice": "Invoice to be issued (estimate)",
+      "sumAdvance": "Less advance received",
+      "sumBalance": "Balance to collect",
+      "confirmShip": "Confirm delivery",
+      "create": "Create delivery order (DO)",
+      "listTitle": "Delivery orders"
+    },
+    "advance": {
+      "method": {
+        "label": "Payment method"
+      },
+      "bankAccount": "Bank account",
+      "defaultBank": "System default account",
+      "excess": {
+        "title": "Advance exceeds the new total by",
+        "choose": "choose how to handle it",
+        "credit": "Keep as customer credit",
+        "creditHint": "Issue a credit note and keep it to offset the next bill",
+        "refund": "Refund the customer",
+        "refundHint": "Issue a credit note and pay the money back now",
+        "refundMethod": "Refund method"
+      },
+      "err": {
+        "amount": "Amount must be greater than 0",
+        "exceed": "Maximum {{max}}"
+      },
+      "toast": {
+        "created": "Advance payment recorded",
+        "failed": "Failed to record advance payment"
+      },
+      "title": "Receive Advance Payment",
+      "submit": "Record payment",
+      "orderedAmount": "Order total",
+      "received": "Advance received",
+      "invoiced": "Invoiced",
+      "maxReceivable": "Maximum receivable",
+      "amountSection": "Amount received (in full or partial deposit)",
+      "amount": "Amount (incl. VAT)",
+      "date": "Receipt date",
+      "reference": "Payment reference",
+      "notes": "Notes",
+      "preview": "Advance receipt / tax invoice preview",
+      "previewBase": "Amount before VAT",
+      "previewTotal": "Total advance received",
+      "jv": {
+        "cash": "Cash",
+        "bank": "Bank deposit",
+        "deferred": "Unearned revenue",
+        "outputVat": "Output VAT"
+      },
+      "previewVat": "VAT {{rate}}%",
+      "voidReason": "Reason for cancelling the advance receipt",
+      "voidPending": "Sent the advance receipt cancellation to an approver",
+      "voided": "Advance receipt cancelled",
+      "voidFailed": "Failed to cancel the advance receipt",
+      "receive": "Receive advance",
+      "listTitle": "Advance receipts",
+      "remaining": "Remaining"
+    },
+    "edit": {
+      "err": {
+        "lines": "Every line needs a quantity above 0 and there must be at least 1 line",
+        "noChange": "No changes yet",
+        "reason": "Please enter a reason for editing the sales order"
+      },
+      "toast": {
+        "pending": "Sent the reduction request to an approver",
+        "saved": "Sales order updated",
+        "failed": "Failed to update the sales order"
+      },
+      "title": "Edit Items (Confirmed Sales Order)",
+      "next": "Review changes",
+      "back": "Back to edit",
+      "submitApproval": "Submit for approval",
+      "submit": "Confirm edit",
+      "items": "Items",
+      "newLine": "New",
+      "removeLine": "Remove line",
+      "qty": "Qty",
+      "price": "Unit price",
+      "discount": "Discount %",
+      "noLines": "No lines",
+      "addProduct": "Add product...",
+      "deliveryDate": "Delivery date",
+      "newTotal": "New total",
+      "was": "was",
+      "reason": "Reason for editing",
+      "reasonPh": "e.g. customer changed the mattress size",
+      "effects": "Effects",
+      "effectReserve": "Stock reservation",
+      "noReserveChange": "No change",
+      "reserveMore": "Reserve more",
+      "reserveRelease": "Release reservation",
+      "noStockBlock": "Not blocked even if stock is short. If short, producing the shortfall is suggested after saving.",
+      "effectAdvance": "Advance received",
+      "goesApproval": "Total goes down: this request is sent to an approver and nothing changes until approved",
+      "directEdit": "Total does not go down: edited immediately (manager and above)",
+      "needManager": "Only a manager or administrator can directly increase the total",
+      "advanceExcess": "New total is below the advance, excess {{amount}}",
+      "advanceShort": "Still {{amount}} to receive"
+    },
+    "draftInvoice": {
+      "loadFailed": "Failed to load the draft invoice",
+      "title": "Draft Invoice",
+      "badge": "Draft, not a tax invoice",
+      "hint": "The real invoice is issued automatically when delivery (DO) is confirmed",
+      "orderDate": "Order date",
+      "deliveryDate": "Delivery date",
+      "dueDate": "Due date",
+      "previewNo": "Draft number",
+      "items": "Items",
+      "col": {
+        "item": "Item",
+        "qty": "Qty",
+        "unit": "Unit",
+        "price": "Unit price",
+        "discount": "Discount",
+        "amount": "Amount"
+      },
+      "empty": "No items",
+      "subtotal": "Subtotal before tax",
+      "discount": "Discount",
+      "extra": "Shipping / other",
+      "vat": "VAT",
+      "total": "Total",
+      "advance": "Less advance received",
+      "balance": "Balance due",
+      "view": "View draft invoice"
+    },
+    "compare": {
+      "noChange": "No difference from the original document",
+      "totalDiff": "Total",
+      "title": "Sales order",
+      "deliveryDate": "Delivery date",
+      "item": "Item",
+      "qty": "Qty",
+      "price": "Unit price",
+      "amount": "Total",
+      "added": "Added",
+      "removed": "Removed",
+      "grandTotal": "Grand total",
+      "reason": "Reason for editing",
+      "changeCount": "{{count}} changes"
+    },
+    "shortfall": {
+      "confirmedToast": "Sales order confirmed and stock reserved, but some items are short",
+      "produceBtn": "Produce shortfall"
+    },
+    "soEdit": {
+      "button": "Edit items",
+      "pending": "Sent the edit request to an approver",
+      "saved": "Sales order items updated"
+    },
+    "money": {
+      "ordered": "Net order total",
+      "advance": "Advance received",
+      "advanceLeft": "left to apply",
+      "invoiced": "Invoiced",
+      "balance": "Total outstanding"
+    },
+    "cancelSO": {
+      "title": "Cancel Sales Order",
+      "confirm": "Confirm cancellation"
     }
   },
   "crm": {
@@ -3798,7 +3996,11 @@
       "soldAs": "as \"{{name}}\"",
       "docName": "Name on document",
       "docNameTitle": "Name printed on the document (may be an SKU alias)"
-    }
+    },
+    "reserved": "Reserved",
+    "sellable": "Available",
+    "reservedHint": "Reserved by confirmed sales orders",
+    "needProduce": "Need to produce / reorder"
   },
   "receivables": {
     "title": "Receivables / Payables",

@@ -1,8 +1,9 @@
+import defaultDb from './connection'
 // docSeq.ts ไม่ import อะไรเลย จึงไม่โดนกับดัก require วงกลมของ db/sqlite ที่อธิบายไว้ด้านล่าง
 import { docSeqOf, MAX_DOC_SEQ, DOC_NUMBER_TABLES } from '../utils/docSeq'
-// vat.ts เป็นฟังก์ชันล้วน ไม่ import db/sqlite เลย จึงไม่โดนกับดัก require วงกลมเหมือน docSeq.ts ข้างบน
+// vat.ts และ qty.ts เป็นฟังก์ชันล้วน ไม่ import db/sqlite เลย จึงไม่โดนกับดัก require วงกลมเหมือน docSeq.ts ข้างบน
 import { vatModeOf } from '../utils/vat'
-export function runMigrations(db: any): void {
+export function runMigrations(db: any = defaultDb): void {
   try {
     const cols = (db.prepare("PRAGMA table_info(pos_running_bills)").all() as any[]).map((c: any) => c.name)
     if (!cols.includes('discount_reason')) {
@@ -2896,6 +2897,127 @@ export function runMigrations(db: any): void {
   }
 
   runMonthCloseMigrations(db)
+
+  // ==================== Sales Phase 2 + 3 (Stock Reservation, DO Billing & Advance Receipts) ====================
+  for (const sql of [
+    // 1. sales_orders
+    'ALTER TABLE sales_orders ADD COLUMN legacy_stock_deducted INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE sales_orders ADD COLUMN advance_received_amount REAL NOT NULL DEFAULT 0',
+    'ALTER TABLE sales_orders ADD COLUMN advance_applied_amount REAL NOT NULL DEFAULT 0',
+    // 2. sales_order_items
+    'ALTER TABLE sales_order_items ADD COLUMN reserved_qty REAL NOT NULL DEFAULT 0',
+    'ALTER TABLE sales_order_items ADD COLUMN invoiced_qty REAL NOT NULL DEFAULT 0',
+    // 3. delivery_order_items
+    'ALTER TABLE delivery_order_items ADD COLUMN sales_order_item_id TEXT',
+    'ALTER TABLE delivery_order_items ADD COLUMN base_qty REAL',
+    'ALTER TABLE delivery_order_items ADD COLUMN unit_price REAL DEFAULT 0',
+    'ALTER TABLE delivery_order_items ADD COLUMN discount_percent REAL DEFAULT 0',
+    // 4. invoices
+    'ALTER TABLE invoices ADD COLUMN delivery_order_id TEXT',
+    'ALTER TABLE invoices ADD COLUMN gross_tax_amount REAL',
+    'ALTER TABLE invoices ADD COLUMN advance_applied_amount REAL NOT NULL DEFAULT 0',
+    'ALTER TABLE invoices ADD COLUMN advance_base_amount REAL NOT NULL DEFAULT 0',
+    'ALTER TABLE invoices ADD COLUMN advance_vat_amount REAL NOT NULL DEFAULT 0',
+    // 5. invoice_items
+    'ALTER TABLE invoice_items ADD COLUMN sales_order_item_id TEXT',
+    'ALTER TABLE invoice_items ADD COLUMN delivery_order_item_id TEXT',
+  ]) {
+    try { db.exec(sql) } catch { /* column already exists */ }
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS _migrations (
+      key TEXT PRIMARY KEY,
+      applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS sales_order_edit_logs (
+      id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      sales_order_id TEXT NOT NULL,
+      edited_by TEXT NOT NULL,
+      edited_by_name TEXT,
+      edited_at TEXT NOT NULL DEFAULT (datetime('now')),
+      approval_request_id TEXT,
+      change_direction TEXT NOT NULL CHECK (change_direction IN ('UP', 'DOWN', 'SAME')),
+      old_total REAL NOT NULL,
+      new_total REAL NOT NULL,
+      reason TEXT,
+      before_json TEXT NOT NULL,
+      after_json TEXT NOT NULL,
+      FOREIGN KEY (sales_order_id) REFERENCES sales_orders(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_so_edit_logs_so
+      ON sales_order_edit_logs(tenant_id, sales_order_id, edited_at DESC);
+
+    CREATE TABLE IF NOT EXISTS advance_receipts (
+      id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      advance_number TEXT NOT NULL,
+      sales_order_id TEXT NOT NULL,
+      customer_id TEXT NOT NULL,
+      receipt_date TEXT NOT NULL,
+      payment_method TEXT NOT NULL CHECK (payment_method IN ('CASH', 'TRANSFER', 'BANK_TRANSFER', 'CHEQUE', 'CREDIT_CARD', 'QR', 'PROMPTPAY')),
+      payment_reference TEXT,
+      bank_account_id TEXT,
+      subtotal_amount REAL NOT NULL,
+      tax_rate REAL NOT NULL DEFAULT 7,
+      vat_inclusive INTEGER NOT NULL DEFAULT 1,
+      tax_amount REAL NOT NULL DEFAULT 0,
+      total_amount REAL NOT NULL,
+      applied_amount REAL NOT NULL DEFAULT 0,
+      credited_amount REAL NOT NULL DEFAULT 0,
+      remaining_amount REAL NOT NULL,
+      remaining_base REAL NOT NULL,
+      remaining_vat REAL NOT NULL,
+      status TEXT NOT NULL DEFAULT 'ISSUED'
+        CHECK (status IN ('ISSUED', 'PARTIAL_APPLIED', 'APPLIED', 'CREDITED', 'CANCELLED')),
+      journal_entry_id TEXT,
+      cancel_reason TEXT,
+      cancelled_at TEXT,
+      cancelled_by TEXT,
+      notes TEXT,
+      created_by TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(tenant_id, advance_number),
+      FOREIGN KEY (sales_order_id) REFERENCES sales_orders(id),
+      FOREIGN KEY (customer_id) REFERENCES customers(id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_adv_receipts_so
+      ON advance_receipts(tenant_id, sales_order_id, status);
+
+    CREATE TABLE IF NOT EXISTS advance_applications (
+      id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      advance_receipt_id TEXT NOT NULL,
+      sales_order_id TEXT NOT NULL,
+      invoice_id TEXT NOT NULL,
+      applied_base REAL NOT NULL,
+      applied_vat REAL NOT NULL,
+      applied_total REAL NOT NULL,
+      journal_entry_id TEXT,
+      status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'REVERSED')),
+      reversed_at TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (advance_receipt_id) REFERENCES advance_receipts(id),
+      FOREIGN KEY (invoice_id) REFERENCES invoices(id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_adv_apps_invoice ON advance_applications(tenant_id, invoice_id, status);
+    CREATE INDEX IF NOT EXISTS idx_adv_apps_adv ON advance_applications(tenant_id, advance_receipt_id, status);
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_active_do
+      ON invoices(tenant_id, delivery_order_id)
+      WHERE delivery_order_id IS NOT NULL AND status != 'CANCELLED';
+
+    CREATE INDEX IF NOT EXISTS idx_soi_tenant_stock_reserved
+      ON sales_order_items(tenant_id, stock_item_id)
+      WHERE reserved_qty > 0;
+  `)
+
+  rebuildCreditNotesForAdvanceReceipts(db)
+  rebuildPaymentAttachmentsForAdvanceReceipts(db)
+  backfillSalesPhase2LegacyRows(db)
 }
 
 /**
@@ -4009,4 +4131,242 @@ export function makePoSupplierNullable(db: any): boolean {
     db.pragma('foreign_keys = ON')
   }
   return true
+}
+
+/**
+ * Rebuild credit_notes so invoice_id is nullable and advance_receipt_id / sales_order_id /
+ * settlement_choice exist with CHECK (invoice_id IS NOT NULL OR advance_receipt_id IS NOT NULL).
+ * Idempotent: returns immediately once the columns and constraint are already in place.
+ */
+export function rebuildCreditNotesForAdvanceReceipts(db: any = defaultDb): void {
+  const cols = db.prepare(`PRAGMA table_info(credit_notes)`).all() as any[]
+  if (cols.length === 0) return
+  const tableRow = db.prepare(`SELECT sql FROM sqlite_master WHERE type='table' AND name='credit_notes'`).get() as any
+  const curSql = String(tableRow?.sql || '')
+
+  const invoiceIdNotNull = cols.find((c: any) => c.name === 'invoice_id')?.notnull === 1
+  const hasAdvanceReceiptId = cols.some((c: any) => c.name === 'advance_receipt_id')
+  const hasSalesOrderId = cols.some((c: any) => c.name === 'sales_order_id')
+  const hasSettlementChoice = cols.some((c: any) => c.name === 'settlement_choice')
+  const hasEitherCheck = /invoice_id\s+IS\s+NOT\s+NULL\s+OR\s+advance_receipt_id\s+IS\s+NOT\s+NULL/i.test(curSql)
+
+  if (!invoiceIdNotNull && hasAdvanceReceiptId && hasSalesOrderId && hasSettlementChoice && hasEitherCheck) {
+    return
+  }
+
+  const baseCols = [
+    'id', 'tenant_id', 'cn_number', 'invoice_id', 'advance_receipt_id', 'sales_order_id', 'settlement_choice',
+    'customer_id', 'credit_date', 'reason', 'reason_code', 'subtotal', 'tax_rate', 'tax_amount', 'total_amount',
+    'balance_applied', 'status', 'notes', 'created_by', 'created_at', 'updated_at',
+  ]
+  const extraCols = cols.filter((c: any) => !baseCols.includes(c.name))
+  const extraColDefs = extraCols
+    .map((c: any) => `${c.name} ${c.type || ''}${c.notnull ? ' NOT NULL' : ''}${c.dflt_value != null ? ` DEFAULT ${c.dflt_value}` : ''},`)
+    .join('\n        ')
+  const copyColsCsv = cols.map((c: any) => c.name).join(', ')
+  const existingIndexes = (db.prepare(
+    `SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='credit_notes' AND sql IS NOT NULL`
+  ).all() as any[]).map((r: any) => r.sql as string)
+
+  const prevFk = db.pragma('foreign_keys', { simple: true })
+  const rebuild = db.transaction(() => {
+    db.exec(`
+      DROP TABLE IF EXISTS credit_notes_new;
+      CREATE TABLE credit_notes_new (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT,
+        cn_number TEXT NOT NULL,
+        invoice_id TEXT,
+        advance_receipt_id TEXT,
+        sales_order_id TEXT,
+        settlement_choice TEXT CHECK (settlement_choice IS NULL OR settlement_choice IN ('AR_OFFSET', 'CUSTOMER_CREDIT', 'REFUND')),
+        customer_id TEXT NOT NULL,
+        credit_date TEXT DEFAULT CURRENT_TIMESTAMP,
+        reason TEXT NOT NULL,
+        reason_code TEXT,
+        subtotal REAL DEFAULT 0,
+        tax_rate REAL DEFAULT 7,
+        tax_amount REAL DEFAULT 0,
+        total_amount REAL DEFAULT 0,
+        balance_applied REAL,
+        status TEXT DEFAULT 'DRAFT',
+        notes TEXT,
+        created_by TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        ${extraColDefs}
+        FOREIGN KEY (invoice_id) REFERENCES invoices(id),
+        FOREIGN KEY (advance_receipt_id) REFERENCES advance_receipts(id),
+        FOREIGN KEY (customer_id) REFERENCES customers(id),
+        UNIQUE(tenant_id, cn_number),
+        CHECK (invoice_id IS NOT NULL OR advance_receipt_id IS NOT NULL)
+      );
+      INSERT INTO credit_notes_new (${copyColsCsv})
+        SELECT ${copyColsCsv} FROM credit_notes;
+      DROP TABLE credit_notes;
+      ALTER TABLE credit_notes_new RENAME TO credit_notes;
+    `)
+    for (const idxSql of existingIndexes) {
+      const safeSql = idxSql.replace(/^CREATE\s+(UNIQUE\s+)?INDEX\s+(?!IF\s+NOT\s+EXISTS)/i, 'CREATE $1INDEX IF NOT EXISTS ')
+      db.exec(safeSql)
+    }
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_credit_notes_invoice ON credit_notes(invoice_id);
+      CREATE INDEX IF NOT EXISTS idx_credit_notes_advance ON credit_notes(advance_receipt_id);
+    `)
+  })
+
+  db.pragma('foreign_keys = OFF')
+  try {
+    rebuild()
+  } finally {
+    db.pragma(`foreign_keys = ${prevFk ? 'ON' : 'OFF'}`)
+  }
+}
+
+/**
+ * Widen payment_attachments.ref_type CHECK constraint to include ADVANCE_RECEIPT while
+ * preserving every existing ref_type, row, column, and index. Idempotent.
+ */
+export function rebuildPaymentAttachmentsForAdvanceReceipts(db: any = defaultDb): void {
+  const cur = String((db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='payment_attachments'").get() as any)?.sql || '')
+  if (!cur || cur.includes('ADVANCE_RECEIPT')) return
+
+  const cols = (db.prepare('PRAGMA table_info(payment_attachments)').all() as any[]).map((c: any) => c.name).join(', ')
+  const match = /CHECK\s*\(\s*ref_type\s+IN\s*\(([^)]*)\)\s*\)/i.exec(cur)
+  const existingTypes = match
+    ? Array.from(match[1].matchAll(/'([^']+)'/g)).map(m => m[1])
+    : [
+        'RECEIPT', 'SUPPLIER_PAYMENT', 'POS_PAYMENT', 'INVOICE',
+        'PURCHASE_REQUEST', 'PURCHASE_ORDER', 'GOODS_RECEIPT', 'PURCHASE_INVOICE',
+        'STOCK_ADJUSTMENT', 'JOURNAL_ENTRY', 'TAX_PERIOD', 'TRAINING_RECORD',
+        'ASSET_LOAN', 'EMPLOYEE_DOCUMENT', 'DISCIPLINARY_RECORD',
+      ]
+  const merged = Array.from(new Set([
+    ...existingTypes,
+    'RECEIPT', 'AP_PAYMENT', 'INVOICE', 'BILL', 'POS_SALE', 'ADVANCE_RECEIPT',
+  ]))
+  const checkClause = `CHECK(ref_type IN (${merged.map(t => `'${t}'`).join(',')}))`
+  const ddl = cur
+    .replace(/CREATE TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?payment_attachments"?/i, 'CREATE TABLE payment_attachments_new')
+    .replace(/CHECK\s*\(\s*ref_type\s+IN\s*\([^)]*\)\s*\)/i, checkClause)
+  const idx = (db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='payment_attachments' AND sql IS NOT NULL"
+  ).all() as any[]).map((r: any) => r.sql as string)
+
+  const prevFk = db.pragma('foreign_keys', { simple: true })
+  const rebuild = db.transaction(() => {
+    db.exec('DROP TABLE IF EXISTS payment_attachments_new')
+    db.exec(ddl)
+    db.exec(`INSERT INTO payment_attachments_new (${cols}) SELECT ${cols} FROM payment_attachments`)
+    db.exec('DROP TABLE payment_attachments')
+    db.exec('ALTER TABLE payment_attachments_new RENAME TO payment_attachments')
+    for (const sql of idx) {
+      const safeSql = sql.replace(/^CREATE\s+(UNIQUE\s+)?INDEX\s+(?!IF\s+NOT\s+EXISTS)/i, 'CREATE $1INDEX IF NOT EXISTS ')
+      db.exec(safeSql)
+    }
+  })
+
+  db.pragma('foreign_keys = OFF')
+  try {
+    rebuild()
+  } finally {
+    db.pragma(`foreign_keys = ${prevFk ? 'ON' : 'OFF'}`)
+  }
+}
+
+/**
+ * One-time Sales Phase 2 legacy backfill (Section 7.1), guarded by _migrations
+ * key 'sales_phase2_legacy_backfill_v1'.
+ */
+export function backfillSalesPhase2LegacyRows(db: any = defaultDb): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS _migrations (
+      key TEXT PRIMARY KEY,
+      applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+  `)
+  const alreadyApplied = db.prepare(
+    `SELECT 1 FROM _migrations WHERE key = 'sales_phase2_legacy_backfill_v1'`
+  ).get()
+  if (alreadyApplied) return
+
+  db.transaction(() => {
+    // 1. Mark legacy_stock_deducted = 1 on every SO that the OLD rule treated as deducted:
+    //    any SO already in a post-confirm status at deploy time (old STOCK_DEDUCTED_STATUSES),
+    //    plus any SO with a net SO OUT movement. Status alone matters: Testshop had 63 open
+    //    SOs with stock lines but no movements (seeded) — reserving/deducting them on DO confirm
+    //    would invent stock moves the old flow never expected. Under-deducting legacy rows
+    //    is the safe side; double-deducting is not.
+    db.exec(`
+      UPDATE sales_orders
+      SET legacy_stock_deducted = 1
+      WHERE status IN ('CONFIRMED', 'PROCESSING', 'READY', 'DELIVERED', 'PARTIAL', 'COMPLETED')
+         OR COALESCE((
+        SELECT SUM(CASE WHEN sm.type = 'OUT' THEN sm.quantity WHEN sm.type = 'RETURN' THEN -sm.quantity ELSE 0 END)
+        FROM stock_movements sm
+        WHERE COALESCE(sm.tenant_id, '') = COALESCE(sales_orders.tenant_id, '')
+          AND sm.type IN ('OUT', 'RETURN')
+          AND (sm.reference = 'SO: ' || sales_orders.so_number OR sm.reference = sales_orders.so_number)
+      ), 0) > 0.0001;
+
+      UPDATE sales_order_items
+      SET reserved_qty = 0
+      WHERE sales_order_id IN (
+        SELECT id FROM sales_orders
+        WHERE legacy_stock_deducted = 1
+           OR status NOT IN ('CONFIRMED', 'PROCESSING', 'READY', 'PARTIAL')
+      );
+    `)
+
+    // 3. Backfill sales_order_items.invoiced_qty & invoices.gross_tax_amount
+    db.exec(`
+      UPDATE sales_order_items
+      SET invoiced_qty = COALESCE(quantity, 0)
+      WHERE EXISTS (
+        SELECT 1 FROM invoices inv
+        WHERE inv.sales_order_id = sales_order_items.sales_order_id
+          AND inv.delivery_order_id IS NULL
+          AND inv.status != 'CANCELLED'
+      );
+
+      UPDATE invoices
+      SET gross_tax_amount = COALESCE(tax_amount, 0)
+      WHERE gross_tax_amount IS NULL;
+    `)
+
+    // 4. Backfill delivery_order_items.sales_order_item_id & pricing snapshot
+    const doiCols = (db.prepare(`PRAGMA table_info(delivery_order_items)`).all() as any[]).map((c: any) => c.name)
+    const hasDoiStockItem = doiCols.includes('stock_item_id')
+    const hasDoiProductName = doiCols.includes('product_name')
+    const unlinkedDoi = db.prepare(`
+      SELECT doi.id, doi.product_id${hasDoiStockItem ? ', doi.stock_item_id' : ''}${hasDoiProductName ? ', doi.product_name' : ''},
+             d.sales_order_id
+      FROM delivery_order_items doi
+      JOIN delivery_orders d ON d.id = doi.delivery_order_id
+      WHERE doi.sales_order_item_id IS NULL OR doi.sales_order_item_id = ''
+    `).all() as any[]
+    const setDoiSoItem = db.prepare(`UPDATE delivery_order_items SET sales_order_item_id = ? WHERE id = ?`)
+    for (const row of unlinkedDoi) {
+      const soLines = db.prepare(
+        `SELECT id, stock_item_id, product_id, product_name FROM sales_order_items WHERE sales_order_id = ?`
+      ).all(row.sales_order_id) as any[]
+      const stockKey = row.stock_item_id || row.product_id || null
+      const nameKey = String(row.product_name || '').trim().toLowerCase()
+      const matched =
+        (stockKey && soLines.find(l => l.stock_item_id === stockKey || l.product_id === stockKey)) ||
+        (nameKey && soLines.find(l => String(l.product_name || '').trim().toLowerCase() === nameKey)) ||
+        (soLines.length === 1 ? soLines[0] : null)
+      if (matched) setDoiSoItem.run(matched.id, row.id)
+    }
+
+    db.exec(`
+      UPDATE delivery_order_items
+      SET unit_price = COALESCE((SELECT soi.unit_price FROM sales_order_items soi WHERE soi.id = delivery_order_items.sales_order_item_id), 0),
+          discount_percent = COALESCE((SELECT soi.discount_percent FROM sales_order_items soi WHERE soi.id = delivery_order_items.sales_order_item_id), 0)
+      WHERE sales_order_item_id IS NOT NULL AND COALESCE(unit_price, 0) = 0;
+
+      INSERT INTO _migrations (key, applied_at) VALUES ('sales_phase2_legacy_backfill_v1', datetime('now'));
+    `)
+  })()
 }

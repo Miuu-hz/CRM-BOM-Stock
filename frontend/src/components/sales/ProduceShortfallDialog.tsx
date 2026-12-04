@@ -13,6 +13,8 @@ export interface ProduceShortfallDialogProps {
   onClose: () => void
   onSuccess?: (workOrders: any[]) => void | Promise<void>
   initialPlan?: ProductionPlan | null
+  /** 'suggestion' = SO is already CONFIRMED + reserved; only offer to create WOs. 'manual' = legacy confirm-after-produce. */
+  mode?: 'suggestion' | 'manual'
 }
 
 export function ProduceShortfallDialog({
@@ -21,6 +23,7 @@ export function ProduceShortfallDialog({
   onClose,
   onSuccess,
   initialPlan = null,
+  mode = 'manual',
 }: ProduceShortfallDialogProps) {
   useModalClose(onClose)
 
@@ -59,12 +62,14 @@ export function ProduceShortfallDialog({
         produceRes?.workOrders || (produceRes as any)?.data?.workOrders || []
       const woNumbers = workOrders.map(w => w.wo_number).filter(Boolean)
 
-      // 2. ส่งคำขอยืนยันใบขายซ้ำตามเดิม
-      const confirmRes = await salesService.updateSOStatus(salesOrderId, 'CONFIRMED')
+      // 2. ส่งคำขอยืนยันใบขายซ้ำตามเดิม (โหมดแนะนำ: ใบขายยืนยัน+จองสต็อกไปแล้ว ไม่ต้องยืนยันซ้ำ)
+      const confirmRes = mode === 'suggestion' ? null : await salesService.updateSOStatus(salesOrderId, 'CONFIRMED')
 
       // 3. แสดง toast แจ้งผลพร้อมหมายเลขใบสั่งผลิต
       const woList = woNumbers.length > 0 ? ` (${woNumbers.join(', ')})` : ''
-      if (confirmRes?.pending_approval) {
+      if (mode === 'suggestion') {
+        toast.success(`สั่งผลิตสำเร็จ${woList}`)
+      } else if (confirmRes?.pending_approval) {
         toast.success(`สั่งผลิตสำเร็จ${woList} · ${confirmRes.message || 'ส่งคำขออนุมัติแล้ว กรุณารอ Approver ยืนยัน'}`)
       } else {
         toast.success(`สั่งผลิตสำเร็จ${woList} และยืนยันใบขายเรียบร้อย`)
@@ -99,12 +104,17 @@ export function ProduceShortfallDialog({
             <div className="flex items-center gap-2">
               <Package className="w-5 h-5 text-[var(--primary)]" />
               <h2 className="text-lg font-bold text-[var(--fg-1)]">
-                สั่งผลิตสินค้าตามคำสั่งขาย (Make-to-Order)
+                {mode === 'suggestion' ? 'สินค้าไม่พอส่ง — สั่งผลิตส่วนที่ขาดไหม' : 'สั่งผลิตสินค้าตามคำสั่งขาย (Make-to-Order)'}
               </h2>
             </div>
             {soNumber && (
               <p className="text-xs text-[var(--fg-4)] font-mono mt-1">
                 ใบสั่งขาย: {soNumber}
+              </p>
+            )}
+            {mode === 'suggestion' && (
+              <p className="text-xs text-[var(--fg-3)] mt-1">
+                ยืนยันใบสั่งขายและจองสต็อกให้แล้ว · ส่วนที่ขาดสร้างใบสั่งผลิตได้เลย หรือปิดไว้ก่อนแล้วค่อยสั่งทีหลัง
               </p>
             )}
           </div>
@@ -286,7 +296,7 @@ export function ProduceShortfallDialog({
             disabled={submitting}
             className="px-4 py-2 text-sm text-[var(--fg-3)] hover:text-[var(--fg-1)] rounded-lg border border-[var(--border)] hover:bg-[var(--surface-2)] transition-colors"
           >
-            ยกเลิก
+            {mode === 'suggestion' ? 'ไว้ทีหลัง' : 'ยกเลิก'}
           </button>
           <button
             type="button"
@@ -299,7 +309,7 @@ export function ProduceShortfallDialog({
             ) : (
               <CheckCircle className="w-4 h-4" />
             )}
-            สั่งผลิตและยืนยันใบขาย
+            {mode === 'suggestion' ? 'สร้างใบสั่งผลิตส่วนที่ขาด' : 'สั่งผลิตและยืนยันใบขาย'}
           </button>
         </div>
       </motion.div>

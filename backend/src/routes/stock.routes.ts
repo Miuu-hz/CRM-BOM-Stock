@@ -20,6 +20,7 @@ import {
   aliasConflictMessage, dropAlias, SELLABLE_CATEGORIES, isServiceItem, aliasEnabled, listAliases, saveAlias, deleteAliasById, StockItemRefError,
 } from '../services/stockItem.service'
 import { getPackFactor, totalStockValue } from '../services/stockValue.service'
+import { getReservedQtyMap } from '../services/stockReservation.service'
 
 // Multer config: store in uploads/stock-images/
 const uploadDir = path.join(__dirname, '..', '..', 'uploads', 'stock-images')
@@ -207,6 +208,8 @@ router.get('/', async (req: Request, res: Response) => {
       ORDER BY si.updated_at DESC
     `).all(...(sellableOnly ? [tenantId, ...SELLABLE_CATEGORIES] : [tenantId])) as any[]
 
+    // ยอดจองจาก SO ที่ยืนยันแล้ว (Sales Phase 2) — query เดียวทั้ง tenant · availableQty ติดลบได้ = ต้องผลิตเพิ่ม
+    const reservedMap = getReservedQtyMap(tenantId)
     for (const item of stockItems) {
       item.movements = db.prepare(`
         SELECT * FROM stock_movements
@@ -215,6 +218,9 @@ router.get('/', async (req: Request, res: Response) => {
         LIMIT 5
       `).all(item.id)
       enrichStockItem(item, tenantId)
+      item.onHandQty = item.available_total
+      item.reservedQty = reservedMap.get(item.id) || 0
+      item.availableQty = roundQty(item.onHandQty - item.reservedQty)
     }
 
     res.json({

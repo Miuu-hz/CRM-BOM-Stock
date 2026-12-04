@@ -645,6 +645,8 @@ function Stock() {
                 <SortTh label="สินค้า" colKey="name" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} />
                 {visibleCols.category && <SortTh label="ประเภท" colKey="category" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="hidden md:table-cell" />}
                 <SortTh label="คงเหลือ" colKey="quantity" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} align="right" hint={t('stock.unpack.looseHint')} />
+                <th className="text-right hidden md:table-cell">{t('stock.reserved', 'จอง')}</th>
+                <th className="text-right hidden md:table-cell">{t('stock.sellable', 'พร้อมขาย')}</th>
                 {visibleCols.purchasePrice && <SortTh label="ทุน/หน่วย" colKey="purchasePrice" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} align="right" className="hidden md:table-cell" />}
                 {visibleCols.value && <SortTh label="มูลค่ารวม" colKey="value" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} align="right" className="hidden lg:table-cell" />}
                 {visibleCols.unitPrice && <SortTh label="ราคาขาย/หน่วย" colKey="unitPrice" sortKey={sortKey} sortDir={sortDir} onSort={handleSort} align="right" className="hidden lg:table-cell" />}
@@ -745,6 +747,26 @@ function Stock() {
                             )}
                           </span>
                         )}
+                        {/* มือถือไม่มีคอลัมน์จอง/พร้อมขาย เลยสรุปไว้ใต้ตัวเลข */}
+                        {(item.reservedQty ?? 0) > 0 && (
+                          <span className={`md:hidden block mt-0.5 text-[11px] tabular-nums ${(item.availableQty ?? 0) < 0 ? 'text-danger' : 'text-[var(--fg-4)]'}`}>
+                            {t('stock.reserved', 'จอง')} {num(item.reservedQty!)} · {t('stock.sellable', 'พร้อมขาย')} {num(item.availableQty ?? 0)}
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="hidden md:table-cell text-right whitespace-nowrap">
+                        <span className="text-[13px] tabular-nums text-[var(--fg-2)]" title={t('stock.reservedHint', 'ติดจองในใบสั่งขายที่ยืนยันแล้ว')}>
+                          {num(item.reservedQty ?? 0)}
+                        </span>
+                      </td>
+                      <td className="hidden md:table-cell text-right whitespace-nowrap">
+                        <span
+                          className={`text-[13px] font-semibold tabular-nums ${(item.availableQty ?? 0) < 0 ? 'text-danger' : 'text-[var(--fg-1)]'}`}
+                          title={(item.availableQty ?? 0) < 0 ? t('stock.needProduce', 'ต้องผลิต/สั่งเพิ่ม') : undefined}
+                        >
+                          {num(item.availableQty ?? item.onHandQty ?? item.quantity)}
+                        </span>
                       </td>
 
                       {visibleCols.purchasePrice && (
@@ -1349,6 +1371,13 @@ function DetailModal({
               { label: 'คงเหลือ', value: `${item.quantity.toLocaleString('th-TH')}`,
                 sub: `${item.baseUnit || item.unit}${low ? ` · ต่ำกว่าจุดสั่ง ${item.minStock}` : ''}`,
                 tone: low ? 'warn' : 'plain' },
+              ...(item.reservedQty !== undefined ? [
+                { label: t('stock.reserved', 'จอง'), value: item.reservedQty.toLocaleString('th-TH'),
+                  sub: t('stock.reservedHint', 'ติดจองในใบสั่งขายที่ยืนยันแล้ว'), tone: 'plain' },
+                { label: t('stock.sellable', 'พร้อมขาย'), value: (item.availableQty ?? 0).toLocaleString('th-TH'),
+                  sub: (item.availableQty ?? 0) < 0 ? t('stock.needProduce', 'ต้องผลิต/สั่งเพิ่ม') : `${item.baseUnit || item.unit}`,
+                  tone: (item.availableQty ?? 0) < 0 ? 'bad' : 'plain' },
+              ] : []),
               { label: 'ทุนล่าสุด', value: last ? `฿${fmt(last)}` : '—',
                 sub: 'ราคาครั้งที่ซื้อล่าสุด', tone: 'plain' },
               { label: 'ทุนเฉลี่ย', value: avg ? `฿${fmt(avg)}` : '—',

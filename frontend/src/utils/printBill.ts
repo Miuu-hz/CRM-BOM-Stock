@@ -23,7 +23,7 @@ import { paginateBill } from './billPaginate'
 export type PrintDocType =
   | 'qt' | 'so' | 'inv' | 'rc' | 'cn' | 'bb' | 'of'
   | 'pr' | 'po' | 'gr' | 'pi' | 'payment' | 'return'
-  | 'pos' | 'wo' | 'do'
+  | 'pos' | 'wo' | 'do' | 'adv'
 export type PrintFormat = 'a4' | 'a5' | 'thermal'
 
 // ── ตารางเดียวคุมทุกชนิดเอกสาร แทนการเขียน template แยกกันทีละใบ ──────────
@@ -56,6 +56,8 @@ const DOCS: Record<PrintDocType, DocSpec> = {
   payment: { bill: 'PAYMENT',          number: ['payment_number'],   date: ['payment_date'],   ref: ['pi_number', 'supplier_invoice_number'], party: 'supplier' },
   return:  { bill: 'PURCHASE_RETURN',  number: ['return_number', 'rt_number', 'pr_number', 'po_number'], date: ['return_date'], ref: ['po_number', 'pr_number'], party: 'supplier' },
   pos:     { bill: 'RECEIPT',          number: ['bill_number'],      date: ['closed_at', 'created_at'], party: 'customer' },
+  // ใบรับเงินล่วงหน้า/ใบกำกับภาษี (มัดจำ) — ใช้แบบ TAX_INVOICE_RECEIPT แล้วเปลี่ยนหัวเอกสารตอนพิมพ์ (resolveBillType/renderAndPrint)
+  adv:     { bill: 'TAX_INVOICE_RECEIPT', number: ['advance_number'], date: ['receipt_date'], ref: ['so_number'], party: 'customer' },
   wo:      { bill: 'WORK_ORDER',       number: ['wo_number'],        date: ['created_at'], ref: ['so_number'], due: ['due_date'], party: 'none' },
 }
 
@@ -203,7 +205,10 @@ export function toBillData(type: PrintDocType, d: any): BillData {
   const spec = DOCS[type]
   const items = type === 'wo'
     ? toWoItems(d.materials)
-    : type === 'of'
+    : type === 'adv'
+      // ใบรับเงินล่วงหน้าไม่มีรายการสินค้า — แสดงเป็นบรรทัดเดียว ยอดก่อน VAT (VAT อยู่ที่ vatTotal)
+      ? [{ id: 'adv-1', no: 1, name: `เงินรับล่วงหน้า (มัดจำ) ตามคำสั่งขาย ${d.so_number || ''}`.trim(), quantity: 1, unit: '', price: n(d.subtotal_amount), discount: 0, vat: n(d.tax_amount), total: n(d.subtotal_amount) }]
+      : type === 'of'
       ? toOffsetItems(d)
       : toItems(d.items)
   // ค่าบริการ/ค่าขนส่งไม่มีแถวของตัวเองในเทมเพลต ถ้าไม่ดันเข้ามาเป็นรายการ
@@ -217,7 +222,7 @@ export function toBillData(type: PrintDocType, d: any): BillData {
   const extraName = String(d.extra_charge_label || d._extraChargeLabel || 'ค่าขนส่ง')
   const extraAlreadyListed = items.some(x => x.name === extraName && x.quantity === 1 && Math.abs(x.total - extraAmt) < 0.005)
   if (extraAmt > 0 && !extraAlreadyListed) chargeRow(extraName, extraAmt)
-  const subtotal = (d.subtotal !== undefined ? n(d.subtotal) : 0) + serviceAmt + extraAmt
+  const subtotal = (d.subtotal !== undefined ? n(d.subtotal) : type === 'adv' ? n(d.subtotal_amount) : 0) + serviceAmt + extraAmt
     || items.reduce((s, x) => s + x.total, 0)
   const total = n(d.total_amount ?? d.net_amount ?? d.amount ?? subtotal)
   const cnReasonCodeText = cnReasonLabel(d.reason_code)
@@ -271,9 +276,11 @@ export function toBillData(type: PrintDocType, d: any): BillData {
     bankAccountName: d._bankAccountName || undefined,
     bankAccountNumber: d._bankAccountNumber || undefined,
     // A4 ไม่มีแถวสรุปแบบสลิป ข้อความกำกับจึงไปอยู่ในหมายเหตุ
-    notes: [d._supersededBy && `ออกใบกำกับภาษีเต็มรูปแทนแล้ว เลขที่ ${d._supersededBy}`, d.notes || d.reason]
+    notes: [d._supersededBy && `ออกใบกำกับภาษีเต็มรูปแทนแล้ว เลขที่ ${d._supersededBy}`, d.notes || d.reason,
+      // ponytail: เทมเพลตไม่มีแถว "หักเงินล่วงหน้า" — บอกยอดที่หักไว้ในหมายเหตุ (ยอดสุทธิ total_amount หักแล้วจากหลังบ้าน) ถ้าอยากได้แถวในตาราง ต้องเพิ่ม field ใน BillData/UnifiedBillTemplate
+      type === 'inv' && n(d.advance_applied_amount) > 0 && `หักเงินรับล่วงหน้า ฿${n(d.advance_applied_amount).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (รวม VAT ฿${n(d.advance_vat_amount).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`]
       .filter(Boolean).join(' · ') || undefined,
-    status: (d.status || 'CONFIRMED') as BillData['status'],
+    status: (type === 'adv' ? (d.status === 'CANCELLED' ? 'CANCELLED' : 'CONFIRMED') : (d.status || 'CONFIRMED')) as BillData['status'],
     // QR โอนเงินของร้าน (อัปโหลดที่ Settings → บัญชีธนาคาร / QR รับเงิน)
     qrCode: safeImage(d._bankQrImage) || undefined,
     // QR ลิงก์ดูใบเสร็จออนไลน์ — คนละตัว คนละหน้าที่ พิมพ์คู่กันได้
@@ -339,6 +346,8 @@ export function resolveBillType(type: PrintDocType, data: any): BillType {
     if (data?._supersededBy) return 'RECEIPT'
     return vat ? 'TAX_INVOICE_ABB' : 'RECEIPT_NO_VAT'
   }
+  // ใบรับเงินล่วงหน้า: มี VAT = ใบกำกับภาษี/ใบรับเงิน, ไม่มี VAT = ใบเสร็จธรรมดา (หัวเอกสารจริงตั้งใน renderAndPrint)
+  if (type === 'adv') return vat ? 'TAX_INVOICE_RECEIPT' : 'RECEIPT_NO_VAT'
   if (type === 'inv') {
     const paidOnIssue = !!data?.pos_bill_id
     if (!vat) return paidOnIssue ? 'RECEIPT_NO_VAT' : 'INVOICE_NO_VAT'
@@ -424,10 +433,13 @@ async function renderAndPrint(w: Window, type: PrintDocType, data: any, format: 
   const baseConfig = (BILL_CONFIGS as any)[billType]
   const billData = toBillData(type, data || {})
   let config = baseConfig
+  if (type === 'adv') {
+    config = { ...baseConfig, title: { th: n(data?.tax_amount) > 0 ? 'ใบรับเงินล่วงหน้า / ใบกำกับภาษี' : 'ใบรับเงินล่วงหน้า', en: 'ADVANCE RECEIPT' } }
+  }
   if (refs) {
     billData.refNumber = refs.text
     // ป้ายเดิมเจาะจงชนิดเดียว ("อ้างอิงใบสั่งซื้อ") — ถ้าเลขปนหลายชนิดให้ใช้คำกลาง
-    if (refs.mixedKinds) config = { ...baseConfig, labels: { ...baseConfig.labels, refNumber: 'อ้างอิง' } }
+    if (refs.mixedKinds) config = { ...config, labels: { ...baseConfig.labels, refNumber: 'อ้างอิง' } }
   }
 
   const html = renderToStaticMarkup(

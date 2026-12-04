@@ -14,6 +14,8 @@ import posRouter from './pos.routes'
 import approvalRouter from '../approval.routes'
 import { isApprovalRequired, hasBypass } from '../../services/approvalGate.service'
 import { lineBotService } from '../../services/line-bot.service'
+import { createDeliveryOrderForSO } from './shared'
+import { confirmDeliveryOrder } from '../../services/deliveryBilling.service'
 import type { Role } from '../../config/roles'
 
 /**
@@ -65,12 +67,18 @@ function seedSO(s: T, qty = 5, status = 'DRAFT') {
   return { soId, soNumber, soItemId }
 }
 
+// Sales Phase 2: ยืนยัน SO = จองสต็อก · ตัดสต็อก/ออกใบแจ้งหนี้ตอนยืนยันใบส่งของ (POST /invoices จาก SO ใหม่ = 409)
+function deliverAll(s: T, soId: string) {
+  const d = createDeliveryOrderForSO(s.t, soId, { createdBy: s.master.userId })!
+  return { doId: d.id, ...confirmDeliveryOrder(s.t, d.id, s.master.userId) }
+}
+
 async function confirmedSOWithInvoice(s: T, qty = 5) {
   const so = seedSO(s, qty)
   expect((await request(app).put(`/api/sales-orders/${so.soId}/status`).set(auth(s.master.token)).send({ status: 'CONFIRMED' })).status).toBe(200)
-  const inv = await request(app).post('/api/invoices').set(auth(s.master.token)).send({ salesOrderId: so.soId })
-  expect(inv.status, JSON.stringify(inv.body)).toBe(201)
-  return { ...so, invoiceId: inv.body.data.id as string, invoiceItemId: inv.body.data.items[0].id as string }
+  const inv = deliverAll(s, so.soId).invoice
+  const invoiceItemId = (db.prepare('SELECT id FROM invoice_items WHERE invoice_id = ?').get(inv.id) as any).id as string
+  return { ...so, invoiceId: inv.id as string, invoiceItemId }
 }
 
 const stockQty = (id: string) => (db.prepare('SELECT quantity FROM stock_items WHERE id = ?').get(id) as any).quantity
@@ -193,7 +201,7 @@ describe('Task 2 — สถานะใบแจ้งหนี้', () => {
     const r = await request(app).put(`/api/invoices/${a.invoiceId}/status`).set(auth(mgr.token)).send({ status: 'CANCELLED' })
     expect(r.status, JSON.stringify(r.body)).toBe(202)
     expect(r.body.message).toContain('ส่งคำขออนุมัติแล้ว')
-    expect(statusOf('invoices', a.invoiceId)).toBe('DRAFT')
+    expect(statusOf('invoices', a.invoiceId)).toBe('ISSUED') // Sales Phase 2: ใบจาก DO ออกเป็น ISSUED
     // กดซ้ำได้คำขอเดิม ไม่ท่วม inbox
     const again = await request(app).put(`/api/invoices/${a.invoiceId}/status`).set(auth(mgr.token)).send({ status: 'CANCELLED' })
     expect(again.body.request_id).toBe(r.body.request_id)
@@ -207,7 +215,7 @@ describe('Task 2 — สถานะใบแจ้งหนี้', () => {
     const b = await confirmedSOWithInvoice(s, 2)
     const r2 = await request(app).put(`/api/invoices/${b.invoiceId}/status`).set(auth(mgr.token)).send({ status: 'CANCELLED' })
     expect((await decide(s.master.token, r2.body.request_id, 'REJECTED')).status).toBe(200)
-    expect(statusOf('invoices', b.invoiceId)).toBe('DRAFT')
+    expect(statusOf('invoices', b.invoiceId)).toBe('ISSUED')
   })
 
   it('ADMIN ยกเลิกได้เลย + บันทึก AUTO · มีใบลดหนี้ที่ออกแล้ว → 409', async () => {
@@ -246,7 +254,7 @@ describe('Task 3 — ภาษีหัก ณ ที่จ่าย', () => {
 })
 
 describe('Task 4/5 — ใบส่งของ & ใบแจ้งหนี้ต้องมาจาก SO ที่ยืนยันแล้ว', () => {
-  it('SO DRAFT ออกใบส่งของ/ใบแจ้งหนี้ไม่ได้ · ต้องระบุบรรทัด SO · เกินค้างส่ง 400 · isPartial ตั้ง PARTIAL', async () => {
+  it('SO DRAFT ออกใบส่งของ/ใบแจ้งหนี้ไม่ได้ · ต้องระบุบรรทัด SO · เกินค้างส่ง 400 · ยืนยันใบส่งของไม่ครบ ตั้ง PARTIAL', async () => {
     const s = tenant()
     const draft = seedSO(s)
     expect((await request(app).post('/api/delivery-orders').set(auth(s.master.token))
@@ -261,26 +269,34 @@ describe('Task 4/5 — ใบส่งของ & ใบแจ้งหนี้
     expect((await post([{ salesOrderItemId: so.soItemId, quantity: 6 }])).status).toBe(400)
     const first = await post([{ salesOrderItemId: so.soItemId, quantity: 3 }], true)
     expect(first.status, JSON.stringify(first.body)).toBe(201)
-    expect(statusOf('sales_orders', so.soId)).toBe('PARTIAL')
+    // Sales Phase 2: สร้าง DO ไม่เปลี่ยนสถานะ SO — เป็น PARTIAL ตอนยืนยันใบส่งของที่ส่งไม่ครบ
+    expect(statusOf('sales_orders', so.soId)).toBe('CONFIRMED')
     expect((await post([{ salesOrderItemId: so.soItemId, quantity: 3 }])).status, 'ใบแรกยังไม่ส่ง กันไว้ 3 เหลือ 2').toBe(400)
     expect((await post([{ salesOrderItemId: so.soItemId, quantity: 2 }])).status).toBe(201)
+    confirmDeliveryOrder(s.t, first.body.data.id, s.master.userId)
+    expect(statusOf('sales_orders', so.soId)).toBe('PARTIAL')
   })
 })
 
 describe('Task 6 — คำสั่งขาย', () => {
-  it('ยืนยัน SO: ตัดสต็อกไม่ผ่าน → 400 และสถานะไม่เปลี่ยน (ทรานแซกชันเดียว)', async () => {
+  it('ยืนยันใบส่งของ: ตัดสต็อกไม่ผ่าน → ไม่มีอะไรเปลี่ยน (ทรานแซกชันเดียว) · ยืนยัน SO = จองเฉยๆ ไม่แตะ stock_movements', async () => {
     const s = tenant()
     const so = seedSO(s)
+    // Sales Phase 2: ยืนยัน SO ไม่ตัดสต็อก (trigger ไม่ถูกยิง) — ตัดสต็อกตอนยืนยัน DO
+    expect((await request(app).put(`/api/sales-orders/${so.soId}/status`).set(auth(s.master.token)).send({ status: 'CONFIRMED' })).status).toBe(200)
+    expect(stockQty(s.stockId)).toBe(100)
+    const doc = createDeliveryOrderForSO(s.t, so.soId, { createdBy: s.master.userId })!
     db.exec(`CREATE TEMP TRIGGER fail_move_${s.t} BEFORE INSERT ON stock_movements WHEN NEW.tenant_id = '${s.t}'
       BEGIN SELECT RAISE(ABORT, 'จำลองตัดสต็อกพัง'); END`)
     try {
-      const r = await request(app).put(`/api/sales-orders/${so.soId}/status`).set(auth(s.master.token)).send({ status: 'CONFIRMED' })
-      expect(r.status).toBe(400)
+      expect(() => confirmDeliveryOrder(s.t, doc.id, s.master.userId)).toThrow()
     } finally {
       db.exec(`DROP TRIGGER IF EXISTS temp.fail_move_${s.t}`)
     }
-    expect(statusOf('sales_orders', so.soId)).toBe('DRAFT')
+    expect(statusOf('delivery_orders', doc.id)).toBe('SHIPPED')
+    expect(statusOf('sales_orders', so.soId)).toBe('CONFIRMED')
     expect(stockQty(s.stockId)).toBe(100)
+    expect((db.prepare('SELECT COUNT(*) n FROM invoices WHERE sales_order_id = ?').get(so.soId) as any).n).toBe(0)
   })
 
   it('มีใบแจ้งหนี้ → ยกเลิก SO ไม่ได้ (409) · MANAGER ยกเลิก → 202 อนุมัติแล้วคืนสต็อก · DRAFT ยกเลิกได้เลย', async () => {
@@ -291,13 +307,16 @@ describe('Task 6 — คำสั่งขาย', () => {
 
     const so = seedSO(s, 4)
     await request(app).put(`/api/sales-orders/${so.soId}/status`).set(auth(s.master.token)).send({ status: 'CONFIRMED' })
-    expect(stockQty(s.stockId)).toBe(91)
+    // Sales Phase 2: ยืนยัน SO จองอย่างเดียว สต็อกจริงยังเท่าเดิม (95 หลังส่ง SO แรก) · reserved_qty = 4
+    expect(stockQty(s.stockId)).toBe(95)
+    expect((db.prepare('SELECT reserved_qty FROM sales_order_items WHERE id = ?').get(so.soItemId) as any).reserved_qty).toBe(4)
     const r = await request(app).put(`/api/sales-orders/${so.soId}/status`).set(auth(mgr.token)).send({ status: 'CANCELLED' })
     expect(r.status, JSON.stringify(r.body)).toBe(202)
     expect(statusOf('sales_orders', so.soId)).toBe('CONFIRMED')
     expect((await decide(s.master.token, r.body.request_id)).status).toBe(200)
     expect(statusOf('sales_orders', so.soId)).toBe('CANCELLED')
-    expect(stockQty(s.stockId)).toBe(95)
+    expect(stockQty(s.stockId), 'ไม่มีของให้คืน — แค่ปล่อยการจอง').toBe(95)
+    expect((db.prepare('SELECT reserved_qty FROM sales_order_items WHERE id = ?').get(so.soItemId) as any).reserved_qty).toBe(0)
 
     const draft = seedSO(s, 1)
     expect((await request(app).put(`/api/sales-orders/${draft.soId}/status`).set(auth(mgr.token)).send({ status: 'CANCELLED' })).status).toBe(200)
@@ -311,10 +330,10 @@ describe('Task 6 — คำสั่งขาย', () => {
     await request(app).put(`/api/sales-orders/${so.soId}/status`).set(auth(s.master.token)).send({ status: 'CONFIRMED' })
     const r = await request(app).put(`/api/sales-orders/${so.soId}/status`).set(auth(mgr.token)).send({ status: 'CANCELLED' })
     expect(r.status).toBe(202)
-    await request(app).post('/api/invoices').set(auth(s.master.token)).send({ salesOrderId: so.soId })
+    deliverAll(s, so.soId) // Sales Phase 2: ใบแจ้งหนี้เกิดตอนยืนยันใบส่งของ
     expect((await decide(s.master.token, r.body.request_id)).status).toBe(409)
     expect(statusOf('approval_requests', r.body.request_id)).toBe('PENDING')
-    expect(statusOf('sales_orders', so.soId)).toBe('CONFIRMED')
+    expect(['CONFIRMED', 'DELIVERED', 'COMPLETED']).toContain(statusOf('sales_orders', so.soId)) // ไม่ถูกยกเลิก
   })
 })
 

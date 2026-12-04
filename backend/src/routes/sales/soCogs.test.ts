@@ -55,6 +55,9 @@ function setupSO(qty = 5, unitPrice = 200, unitCost = 120) {
       subtotal, discount_amount, tax_rate, tax_amount, total_amount, status, payment_status, notes, created_at, updated_at)
     VALUES (?, ?, ?, NULL, ?, datetime('now'), NULL, ?, 0, 0, 0, ?, 'CONFIRMED', 'UNPAID', '', datetime('now'), datetime('now'))
   `).run(soId, t, soNumber, customerId, totalAmount, totalAmount)
+  // Sales Phase 2: เทสต์ชุดนี้ครอบ deductStockForSO/restoreStockForSO (ตัดสต็อกตอนยืนยัน SO) = เส้นทางของ SO เก่าเท่านั้น
+  // และออกใบแจ้งหนี้มือจาก SO ได้เฉพาะ legacy — SO ใหม่ตัดต้นทุนตอนยืนยัน DO (ดู deliveryBilling.service.test.ts)
+  db.prepare('UPDATE sales_orders SET legacy_stock_deducted = 1 WHERE id = ?').run(soId)
 
   const soItemId = generateId()
   db.prepare(`

@@ -39,11 +39,13 @@ router.get('/', async (req: Request, res: Response) => {
     // receipt_date มีทั้ง 'YYYY-MM-DD' (วันที่ไทยจากหน้าจอ) และ timestamp UTC (ISO …Z / CURRENT_TIMESTAMP)
     // → แบบวันที่ล้วนเทียบตรง ๆ · แบบมีเวลาแปลงเป็นเวลาไทย (+7) ก่อนตัดวัน
     const todayReceipts = db.prepare(`
-      SELECT COALESCE(SUM(amount), 0) as today_received
-      FROM receipts
-      WHERE tenant_id = ?
-        AND (CASE WHEN length(receipt_date) = 10 THEN receipt_date ELSE DATE(receipt_date, '+7 hours') END) = ?
-    `).get(tenantId, thaiDateStr()) as any
+      SELECT COALESCE(SUM(amount), 0) as today_received FROM (
+        SELECT amount, receipt_date FROM receipts WHERE tenant_id = ?
+        UNION ALL
+        SELECT total_amount, receipt_date FROM advance_receipts WHERE tenant_id = ? AND status != 'CANCELLED'
+      )
+      WHERE (CASE WHEN length(receipt_date) = 10 THEN receipt_date ELSE DATE(receipt_date, '+7 hours') END) = ?
+    `).get(tenantId, tenantId, thaiDateStr()) as any
 
     // Credit notes
     const cnStats = db.prepare(`
@@ -86,11 +88,15 @@ router.get('/', async (req: Request, res: Response) => {
           FROM receipts r LEFT JOIN customers c ON c.id = r.customer_id AND c.tenant_id = r.tenant_id
          WHERE r.tenant_id = ?
         UNION ALL
+        SELECT 'ADV', a.id, a.advance_number, c.name, a.total_amount, a.status, a.updated_at, a.sales_order_id
+          FROM advance_receipts a LEFT JOIN customers c ON c.id = a.customer_id AND c.tenant_id = a.tenant_id
+         WHERE a.tenant_id = ?
+        UNION ALL
         SELECT 'CN', cn.id, cn.cn_number, c.name, cn.total_amount, cn.status, cn.updated_at, cn.id
           FROM credit_notes cn LEFT JOIN customers c ON c.id = cn.customer_id AND c.tenant_id = cn.tenant_id
          WHERE cn.tenant_id = ?
         ORDER BY updated_at DESC LIMIT 12
-      `).all(tenantId, tenantId, tenantId, tenantId, tenantId, tenantId) as any[]
+      `).all(tenantId, tenantId, tenantId, tenantId, tenantId, tenantId, tenantId) as any[]
     } catch (e) {
       console.error('sales recentActivity query error (ไม่กระทบสถิติส่วนอื่น):', e)
     }

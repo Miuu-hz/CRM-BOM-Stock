@@ -118,6 +118,7 @@ export const ACC_META: Record<string, AccountMeta> = {
   [ACC.AP]:               { name: 'เจ้าหนี้การค้า', type: 'LIABILITY', category: 'PAYABLE', normalBalance: 'CREDIT' },
   [ACC.OUTPUT_VAT]:       { name: 'ภาษีขาย', type: 'LIABILITY', category: 'TAX', normalBalance: 'CREDIT', taxRelated: 1 },
   [ACC.WHT_PAYABLE]:      { name: 'ภาษีหัก ณ ที่จ่าย', type: 'LIABILITY', category: 'TAX', normalBalance: 'CREDIT', taxRelated: 1 },
+  [ACC.DEFERRED_REVENUE]: { name: 'รายได้รับล่วงหน้า', type: 'LIABILITY', category: 'DEFERRED', normalBalance: 'CREDIT' },
 
   [ACC.RETAINED_EARNINGS]:{ name: 'กำไรสะสม', type: 'EQUITY', category: 'RETAINED_EARNINGS', normalBalance: 'CREDIT' },
 

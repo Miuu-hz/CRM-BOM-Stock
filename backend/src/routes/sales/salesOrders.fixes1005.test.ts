@@ -86,29 +86,32 @@ describe('POST /sales-orders/:id/delivery-order', () => {
     expect(dos).toHaveLength(1)
     expect(dos[0].do_number).toBe(res.body.data.doNumber)
 
-    // ออกใบส่งของต้องไม่แตะสต็อกอีก — ตัดไปแล้วตั้งแต่ยืนยัน SO (deductStockForSO)
+    // Sales Phase 2: ออกใบส่งของต้องไม่แตะสต็อก — ตัดตอนยืนยันใบส่งของ (confirmDeliveryOrder)
     const movAfter = (db.prepare("SELECT COUNT(*) c FROM stock_movements WHERE tenant_id = ?").get(admin.tenantId) as any).c
     const qtyAfter = (db.prepare('SELECT quantity FROM stock_items WHERE id = ?').get(stockId) as any).quantity
     expect(movAfter, 'ไม่มี stock_movements แถวใหม่').toBe(movBefore)
     expect(qtyAfter, 'quantity ไม่เปลี่ยน').toBe(qtyBefore)
   })
 
-  it('เรียกครั้งที่สองซ้ำ → 409 ไม่ออกใบซ้ำ', async () => {
+  it('Sales Phase 2: ออกได้หลายใบ (ส่งทยอย) · ไม่มีของค้างให้ออกแล้วเรียกซ้ำ → 400 EMPTY_DO_LINES ไม่ออกใบซ้ำ', async () => {
     const admin = createTestUser({ role: 'ADMIN' })
     const customerId = seedCustomer(admin.tenantId)
     const stockId = seedStockItem(admin.tenantId, 'FINISHED', 50)
     const soId = seedDraftSO(admin.tenantId, customerId)
-    addSOLine(admin.tenantId, soId, stockId, 10)
+    const lineId = addSOLine(admin.tenantId, soId, stockId, 10)
     await confirmSO(admin.token, soId)
+    const post = (body: any = {}) => request(app).post(`/api/sales-orders/${soId}/delivery-order`).set('Authorization', `Bearer ${admin.token}`).send(body)
 
-    const first = await request(app).post(`/api/sales-orders/${soId}/delivery-order`).set('Authorization', `Bearer ${admin.token}`)
-    expect(first.status).toBe(201)
+    // เดิม: เรียกครั้งที่สอง = 409 (SO ใบเดียว DO ใบเดียว) — ตอนนี้ 1 SO มีได้หลาย DO ตามของค้างส่ง
+    expect((await post({ items: [{ salesOrderItemId: lineId, quantity: 4 }] })).status).toBe(201)
+    expect((await post()).status, 'ค้างส่ง 6 ออกใบที่สองได้').toBe(201)
 
-    const second = await request(app).post(`/api/sales-orders/${soId}/delivery-order`).set('Authorization', `Bearer ${admin.token}`)
-    expect(second.status).toBe(409)
+    const third = await post()
+    expect(third.status).toBe(400)
+    expect(third.body.code).toBe('EMPTY_DO_LINES')
 
     const count = (db.prepare('SELECT COUNT(*) c FROM delivery_orders WHERE sales_order_id = ?').get(soId) as any).c
-    expect(count).toBe(1)
+    expect(count).toBe(2)
   })
 
   it('สถานะ DRAFT (ยังไม่ยืนยัน) → ออกใบส่งของไม่ได้ 400', async () => {
@@ -204,19 +207,28 @@ describe('สถานะข้ามขั้นถูกบล็อก (PUT /
     expect(so.status).toBe('CANCELLED')
   })
 
-  it('PARTIAL→DELIVERED อนุญาต', async () => {
+  it('PARTIAL→DELIVERED: SO ใหม่ → 409 USE_DELIVERY_ORDER (ต้องยืนยันใบส่งของ) · SO เก่า (legacy_stock_deducted) → อนุญาตเหมือนเดิม', async () => {
     const admin = createTestUser({ role: 'ADMIN' })
     const customerId = seedCustomer(admin.tenantId)
-    const soId = seedDraftSO(admin.tenantId, customerId)
-    db.prepare("UPDATE sales_orders SET status = 'PARTIAL' WHERE id = ?").run(soId)
-
-    const res = await request(app).put(`/api/sales-orders/${soId}/status`)
+    const put = (soId: string) => request(app).put(`/api/sales-orders/${soId}/status`)
       .set('Authorization', `Bearer ${admin.token}`)
       .send({ status: 'DELIVERED' })
+    const statusOf = (soId: string) => (db.prepare('SELECT status FROM sales_orders WHERE id = ?').get(soId) as any).status
 
-    expect(res.status).toBe(200)
-    const so = db.prepare('SELECT status FROM sales_orders WHERE id = ?').get(soId) as any
-    expect(so.status).toBe('DELIVERED')
+    // Sales Phase 2: SO ใหม่ปิดส่งของผ่านสถานะ SO ตรง ๆ ไม่ได้
+    const soNew = seedDraftSO(admin.tenantId, customerId)
+    db.prepare("UPDATE sales_orders SET status = 'PARTIAL' WHERE id = ?").run(soNew)
+    const blocked = await put(soNew)
+    expect(blocked.status).toBe(409)
+    expect(blocked.body.code).toBe('USE_DELIVERY_ORDER')
+    expect(statusOf(soNew)).toBe('PARTIAL')
+
+    // SO เก่า: ตัดสต็อกตอนยืนยันมาก่อน deploy — ยังกด DELIVERED ที่ SO ได้
+    const soLegacy = seedDraftSO(admin.tenantId, customerId)
+    db.prepare("UPDATE sales_orders SET status = 'PARTIAL', legacy_stock_deducted = 1 WHERE id = ?").run(soLegacy)
+    const res = await put(soLegacy)
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect(statusOf(soLegacy)).toBe('DELIVERED')
   })
 })
 

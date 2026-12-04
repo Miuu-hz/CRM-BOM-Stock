@@ -7,7 +7,8 @@ import quotationRouter from './sales/quotations'
 import salesOrderRouter from './sales/salesOrders'
 import { createTestUser } from '../test/testAuth'
 import { authenticate } from '../middleware/auth.middleware'
-import { createInvoiceFromSO } from '../services/salesBilling.service'
+import { confirmDeliveryOrder } from '../services/deliveryBilling.service'
+import { createDeliveryOrderForSO } from './sales/shared'
 import { recalculateBillTotals } from './pos-bill.routes'
 
 /**
@@ -28,6 +29,14 @@ function setup(vatInclusive: 0 | 1) {
     VALUES (?, ?, ?, 'ลูกค้าทดสอบ', 'RETAIL', '-', 'c@example.com', '0800000000', '1 ถนน', 'BKK', 'ACTIVE')`)
     .run(customerId, u.tenantId, 'CUS-' + customerId.slice(0, 6))
   return { ...u, customerId }
+}
+
+// Sales Phase 2: ใบแจ้งหนี้ออกตอนยืนยันใบส่งของ (createInvoiceFromSO จาก SO ใหม่ = 409) — ส่งครบทั้งใบแล้วคืนใบแจ้งหนี้ + รายการ
+function invoiceViaDO(tenantId: string, soId: string, userId: string) {
+  const d = createDeliveryOrderForSO(tenantId, soId, { createdBy: userId })!
+  const invoice = confirmDeliveryOrder(tenantId, d.id, userId).invoice
+  const items = db.prepare('SELECT * FROM invoice_items WHERE invoice_id = ?').all(invoice.id) as any[]
+  return { invoice, items }
 }
 
 const line = { description: 'ของทดสอบ', quantity: 1, unitPrice: 107, unit: 'ชิ้น' }
@@ -87,7 +96,7 @@ describe('โหมดราคารวม VAT', () => {
     expect(so.vat_inclusive, 'ใบสั่งขายต้องตามใบเสนอราคา ไม่ใช่ค่าตั้งต้นใหม่').toBe(1)
 
     db.prepare("UPDATE sales_orders SET status = 'CONFIRMED' WHERE id = ?").run(so.id) // ออกใบแจ้งหนี้ได้เฉพาะ SO ที่ยืนยันแล้ว
-    const { invoice } = createInvoiceFromSO(s.tenantId, { salesOrderId: so.id }) as any
+    const { invoice } = invoiceViaDO(s.tenantId, so.id, s.userId)
     expect(invoice.vat_inclusive, 'ใบแจ้งหนี้ต้องตามใบสั่งขาย').toBe(1)
     expect(invoice.total_amount).toBeCloseTo(so.total_amount, 2)
   })
@@ -113,7 +122,7 @@ describe('โหมดราคารวม VAT', () => {
     expect(so.extra_charge_amount).toBe(50)
 
     db.prepare("UPDATE sales_orders SET status = 'CONFIRMED' WHERE id = ?").run(so.id) // ออกใบแจ้งหนี้ได้เฉพาะ SO ที่ยืนยันแล้ว
-    const { invoice, items } = createInvoiceFromSO(s.tenantId, { salesOrderId: so.id }) as any
+    const { invoice, items } = invoiceViaDO(s.tenantId, so.id, s.userId)
     expect(invoice.extra_charge_amount).toBe(50)
     const lineNames = (items as any[]).map(i => i.product_name)
     expect(lineNames, 'ใบกำกับต้องมีบรรทัดค่าขนส่งให้ลูกค้าเห็น (ม.79)').toContain('ค่าส่งด่วน')

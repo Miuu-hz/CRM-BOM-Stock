@@ -44,6 +44,7 @@ export const DOC_NUMBER_TABLES: [string, string][] = [
   ['INVOICE', 'invoices'],
   ['CREDIT_NOTE', 'credit_notes'],
   ['RECEIPT', 'receipts'],
+  ['ADVANCE_RECEIPT', 'advance_receipts'],
   ['BACKORDER', 'backorders'],
   ['PURCHASE_REQUEST', 'purchase_requests'],
   ['PO', 'purchase_orders'],

@@ -79,7 +79,8 @@ describe('Stock.tsx — หน้าคลังตามแบบร่าง�
 
   it('ทุกคอลัมน์ที่ซ่อนบนจอเล็ก ต้องซ่อนทั้งหัวและช่องข้อมูล', () => {
     // หัวกับ td ต้องมีจำนวน hidden เท่ากัน ไม่งั้นตารางเหลื่อมกันทั้งแถวบนมือถือ
-    const th = (MAIN.match(/<SortTh[^>]*hidden (sm|md|lg):table-cell/g) || []).length
+    // นับทั้ง <SortTh> และ <th> ธรรมดา (คอลัมน์ จอง/พร้อมขาย เรียงไม่ได้จึงเป็น <th>)
+    const th = (MAIN.match(/<(SortTh|th)[^>]*hidden (sm|md|lg):table-cell/g) || []).length
     const td = (MAIN.match(/<td className="hidden (sm|md|lg):table-cell/g) || []).length
     expect(th).toBeGreaterThan(0)
     expect(td).toBe(th)

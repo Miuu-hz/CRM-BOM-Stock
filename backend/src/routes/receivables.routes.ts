@@ -1,6 +1,9 @@
 import { Router, Request, Response } from 'express'
 import { authenticate, requireRole } from '../middleware/auth.middleware'
 import db from '../db/sqlite'
+import { listAdvanceReceiptsForSO } from '../services/advancePayment.service'
+import { getSalesOrderEditLogs } from '../services/salesOrderEdit.service'
+import { computeDraftInvoicePreview } from '../services/stockReservation.service'
 
 const router = Router()
 
@@ -285,14 +288,14 @@ router.get('/deal-timeline/:soId', async (req: Request, res: Response) => {
 
     const deliveries = db.prepare(`
       SELECT id, do_number, delivery_date, status
-      FROM delivery_orders WHERE sales_order_id = ? AND tenant_id = ?
+      FROM delivery_orders WHERE sales_order_id = ? AND tenant_id = ? AND status != 'CANCELLED'
       ORDER BY delivery_date ASC
     `).all(soId, tenantId) as any[]
 
     const invoices = db.prepare(`
       SELECT id, invoice_number, invoice_date, due_date, total_amount,
              paid_amount, balance_amount, status, payment_status
-      FROM invoices WHERE sales_order_id = ? AND tenant_id = ?
+      FROM invoices WHERE sales_order_id = ? AND tenant_id = ? AND status != 'CANCELLED'
       ORDER BY invoice_date ASC
     `).all(soId, tenantId) as any[]
 
@@ -306,9 +309,27 @@ router.get('/deal-timeline/:soId', async (req: Request, res: Response) => {
         `).all(tenantId, ...invoiceIds) as any[]
       : []
 
+    // มัดจำ (ใบที่ยังไม่ยกเลิก) · ใบลดหนี้ของ SO นี้ (ทั้งของใบแจ้งหนี้และของมัดจำ) · log แก้ไข · ร่างใบแจ้งหนี้ส่วนที่ยังไม่ออกบิล
+    const { receipts: allAdvances, summary: advanceSummary } = listAdvanceReceiptsForSO(tenantId, soId)
+    const advanceReceipts = allAdvances.filter((a: any) => a.status !== 'CANCELLED')
+    const creditNotes = db.prepare(`
+      SELECT id, cn_number, credit_date, total_amount, status, invoice_id, advance_receipt_id
+      FROM credit_notes
+      WHERE tenant_id = ? AND status != 'CANCELLED'
+        AND (sales_order_id = ? ${invoiceIds.length ? `OR invoice_id IN (${invoiceIds.map(() => '?').join(', ')})` : ''})
+      ORDER BY credit_date ASC
+    `).all(tenantId, soId, ...invoiceIds) as any[]
+    const editLogs = getSalesOrderEditLogs(tenantId, soId)
+    let draftInvoice: any = null
+    try {
+      const d = computeDraftInvoicePreview(tenantId, soId)
+      if (d.items.length > 0 && d.totalAmount > 0) draftInvoice = d
+    } catch { /* SO ยกเลิก/ไม่มีส่วนค้างออกบิล — ไม่มีร่าง */ }
+
     const sumOf = (rows: any[], key: string) => rows.reduce((total, row) => total + (row[key] || 0), 0)
     const invoicedAmount = sumOf(invoices, 'total_amount')
-    const collectedAmount = sumOf(receipts, 'amount')
+    const advanceReceivedAmount = advanceSummary.advanceReceivedAmount
+    const collectedAmount = sumOf(receipts, 'amount') + advanceReceivedAmount
     const outstandingAmount = sumOf(invoices, 'balance_amount')
 
     const stages = [
@@ -329,6 +350,15 @@ router.get('/deal-timeline/:soId', async (req: Request, res: Response) => {
         amount: so.total_amount,
         status: so.status,
         count: 1,
+      },
+      {
+        key: 'advance',
+        done: advanceReceipts.length > 0,
+        docNumber: advanceReceipts[0]?.advance_number ?? null,
+        date: advanceReceipts[0]?.receipt_date ?? null,
+        amount: advanceReceivedAmount || null,
+        status: advanceReceipts[advanceReceipts.length - 1]?.status ?? null,
+        count: advanceReceipts.length,
       },
       {
         key: 'delivery',
@@ -354,7 +384,7 @@ router.get('/deal-timeline/:soId', async (req: Request, res: Response) => {
         done: invoices.length > 0 && outstandingAmount <= 0,
         docNumber: receipts[0]?.receipt_number ?? null,
         date: receipts[0]?.receipt_date ?? null,
-        amount: collectedAmount || null,
+        amount: sumOf(receipts, 'amount') || null,
         status: outstandingAmount > 0 ? 'PARTIAL' : receipts.length ? 'PAID' : null,
         count: receipts.length,
       },
@@ -379,6 +409,11 @@ router.get('/deal-timeline/:soId', async (req: Request, res: Response) => {
         deliveries,
         invoices,
         receipts,
+        advanceReceipts,
+        advanceSummary,
+        creditNotes,
+        editLogs,
+        draftInvoice,
       },
     })
   } catch (error) {

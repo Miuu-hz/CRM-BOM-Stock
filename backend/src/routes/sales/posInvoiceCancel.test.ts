@@ -9,6 +9,8 @@ import invoicesRouter from './invoices'
 import customersRouter from '../customer.routes'
 import { createInvoiceFromPosBill } from '../../services/salesBilling.service'
 import { getOrCreateAccount } from '../../services/accounting.service'
+import { createDeliveryOrderForSO } from './shared'
+import { confirmDeliveryOrder } from '../../services/deliveryBilling.service'
 
 /**
  * ทดสอบระบบ "ออกใบกำกับภาษีจากบิล POS" (2026-09-23):
@@ -133,9 +135,12 @@ describe('PUT /api/invoices/:id/status — ยกเลิกใบกำกั�
       VALUES (?, ?, ?, ?, 100, 0, 0, 100, 'CONFIRMED')
     `).run(soId, s.tenantId, formatDocumentNumber('SO', s.tenantId, 'SALES_ORDER', new Date().getFullYear(), 5), s.customerId)
 
-    const inv = await s.auth(request(app).post('/api/invoices')).send({ salesOrderId: soId })
-    expect(inv.status).toBe(201)
-    const invoiceId = inv.body.data.id
+    db.prepare(`INSERT INTO sales_order_items (id, tenant_id, sales_order_id, stock_item_id, product_name, quantity, unit, unit_price, total_price)
+      VALUES (?, ?, ?, ?, 'สินค้าทดสอบ', 1, 'pcs', 100, 100)`).run(generateId(), s.tenantId, soId, stockId)
+
+    // Sales Phase 2: ใบแจ้งหนี้ออกตอนยืนยันใบส่งของ (POST /invoices จาก SO ใหม่ = 409)
+    const doc = createDeliveryOrderForSO(s.tenantId, soId, { createdBy: s.userId })!
+    const invoiceId = confirmDeliveryOrder(s.tenantId, doc.id, s.userId).invoice.id
 
     const journalBefore = (db.prepare("SELECT COUNT(*) c FROM journal_entries WHERE tenant_id = ? AND reference_type = 'INVOICE' AND reference_id = ?").get(s.tenantId, invoiceId) as any).c
     expect(journalBefore, 'ต้องมี journal ของใบแจ้งหนี้ปกติตั้งแต่ออกใบ').toBe(1)

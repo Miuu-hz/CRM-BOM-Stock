@@ -1,5 +1,10 @@
 import api from './api'
 import { normalizeUnit } from '../utils/unitNormalize'
+import type {
+  ExcessAdvanceAction, DraftInvoicePreview, ConfirmedSOEditPayload, ConfirmedSOEditResult,
+  SalesOrderEditLogEntry, CreateDOPayload, ConfirmDOPayload, ConfirmDOResult, AdvanceReceiptRow,
+  AdvanceApplicationSummary, CreateAdvanceReceiptPayload, CreateAdvanceCreditNotePayload,
+} from '../types/salesPhase2'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -395,9 +400,57 @@ const salesService = {
     return data
   },
 
-  updateSOStatus: async (id: string, status: string) => {
-    const { data } = await api.put(`/sales/sales-orders/${id}/status`, { status })
+  /** extra = { reason?, excessAdvanceAction? } (ยกเลิก SO ที่มีมัดจำคงเหลือ) */
+  updateSOStatus: async (id: string, status: string, extra?: { reason?: string; excessAdvanceAction?: ExcessAdvanceAction }) => {
+    const { data } = await api.put(`/sales/sales-orders/${id}/status`, { status, ...extra })
     return data
+  },
+
+  // ── Sales Phase 2/3 — คืนค่า data ที่แกะแล้ว (ยกเว้น 202 รออนุมัติ คืน body ทั้งก้อน) ──
+  getDraftInvoice: async (soId: string): Promise<DraftInvoicePreview> => {
+    const { data } = await api.get(`/sales/sales-orders/${soId}/draft-invoice`)
+    return data.data
+  },
+
+  updateConfirmedItems: async (soId: string, payload: ConfirmedSOEditPayload): Promise<ConfirmedSOEditResult> => {
+    const { data } = await api.put(`/sales/sales-orders/${soId}/confirmed-items`, payload)
+    return data // ponytail: คืนทั้ง body เพราะ shortfall/pending_approval อยู่ระดับเดียวกับ data
+  },
+
+  getSOEditLogs: async (soId: string): Promise<SalesOrderEditLogEntry[]> => {
+    const { data } = await api.get(`/sales/sales-orders/${soId}/edit-logs`)
+    return data.data || []
+  },
+
+  createDeliveryOrder: async (soId: string, payload: CreateDOPayload) => {
+    const { data } = await api.post(`/sales/sales-orders/${soId}/delivery-orders`, payload)
+    return data.data
+  },
+
+  confirmDeliveryOrder: async (doId: string, payload: ConfirmDOPayload = {}): Promise<ConfirmDOResult> => {
+    const { data } = await api.post(`/sales/delivery-orders/${doId}/confirm`, payload)
+    return data.data
+  },
+
+  listAdvanceReceipts: async (soId: string): Promise<{ receipts: AdvanceReceiptRow[]; summary: AdvanceApplicationSummary }> => {
+    const { data } = await api.get(`/sales/sales-orders/${soId}/advance-receipts`)
+    return data.data
+  },
+
+  createAdvanceReceipt: async (soId: string, payload: CreateAdvanceReceiptPayload): Promise<AdvanceReceiptRow> => {
+    const { data } = await api.post(`/sales/sales-orders/${soId}/advance-receipts`, payload)
+    return data.data
+  },
+
+  /** 200 = ยกเลิกแล้ว · 202 = ส่งขออนุมัติ (pending_approval) — คืน body ทั้งก้อนให้ผู้เรียกเช็ค */
+  voidAdvanceReceipt: async (advId: string, reason: string) => {
+    const { data } = await api.delete(`/sales/advance-receipts/${advId}`, { data: { reason } })
+    return data
+  },
+
+  createAdvanceCreditNote: async (advId: string, payload: CreateAdvanceCreditNotePayload) => {
+    const { data } = await api.post(`/sales/advance-receipts/${advId}/credit-note`, payload)
+    return data.data
   },
 
   updateSalesOrder: async (id: string, payload: CreateSOPayload) => {

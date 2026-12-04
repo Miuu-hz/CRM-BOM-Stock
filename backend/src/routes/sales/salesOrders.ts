@@ -5,13 +5,18 @@ import { generateId, formatDocumentNumber, parseDueDate, DueDateError } from '..
 import { requireRole } from '../../middleware/auth.middleware'
 import { convertQuantityBidirectional, normalizeUnit, getUnitDisplayName } from '../../services/unitConversion.service'
 import { isServiceItem, serviceSql } from '../../services/stockItem.service'
-import { deductStockForSO, createDeliveryOrderForSO, soStockAlreadyDeducted, findNonSellableLine, findUnconvertibleLine, unconvertibleUnitMessage, findUnknownProductId, UNKNOWN_PRODUCT_MESSAGE, notSellableMessage } from './shared'
-import { gateOrCreate, recordAutoAction, CreateRequestArgs } from '../../services/approvalGate.service'
+import { createDeliveryOrderForSO, soStockAlreadyDeducted, findNonSellableLine, findUnconvertibleLine, unconvertibleUnitMessage, findUnknownProductId, UNKNOWN_PRODUCT_MESSAGE, notSellableMessage } from './shared'
+import { gateOrCreate, recordAutoAction, findPendingRequest, CreateRequestArgs } from '../../services/approvalGate.service'
 import { gateSalesCancel, pendingCancelBody, assertSalesOrderCancellable, cancelSalesOrderNow, SalesCancelError } from '../../services/salesCancel.service'
 import { calcVat } from '../../utils/vat'
 import { findActiveInvoiceForSO } from '../../services/salesBilling.service'
+import { confirmDeliveryOrder } from '../../services/deliveryBilling.service'
 import { resolveVatInclusive, vatRateError } from '../../utils/vatSettings'
-import { evaluateSalesOrderStock, planSalesOrderProduction, produceForSalesOrder } from '../../services/salesOrderProduction.service'
+import { planSalesOrderProduction, produceForSalesOrder } from '../../services/salesOrderProduction.service'
+import { confirmAndReserveSalesOrder, computeDraftInvoicePreview } from '../../services/stockReservation.service'
+import { submitConfirmedSOEdit, getSalesOrderEditLogs } from '../../services/salesOrderEdit.service'
+import { getAdvanceSummaryForSO, settleExcessAdvanceForSO } from '../../services/advancePayment.service'
+import { SalesPhase2Error, type ShortfallSummaryItem } from '../../types/salesPhase2'
 import { WorkOrderTransitionError } from '../../services/workOrderTransition.service'
 import { userCan } from '../../services/rbac.service'
 import { WO_PRIVILEGED_ROLES } from '../../services/stockMovement.service'
@@ -26,9 +31,13 @@ function parseCustomerPoNumber(raw: unknown): { value: string | null } | { error
   return { value: trimmed }
 }
 
-// Statuses reached only after deductStockForSO() has run (i.e. SO was CONFIRMED
-// at some point and hasn't been un-confirmed back to DRAFT). Used to decide whether
-// cancelling needs to restore stock.
+/** SalesPhase2Error → JSON ตามสัญญา (status + code + message ไทย) · อย่างอื่นปล่อยให้ catch เดิมตอบ 500 */
+function sendPhase2Error(res: Response, e: unknown): boolean {
+  if (!(e instanceof SalesPhase2Error)) return false
+  res.status(e.status).json({ success: false, code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) })
+  return true
+}
+
 // GET all sales orders
 router.get('/', async (req: Request, res: Response) => {
   try {
@@ -421,8 +430,14 @@ router.put('/:id/status', async (req: Request, res: Response) => {
       })
     }
 
+    // SO ใหม่ส่งของ/ปิดการส่งได้ทางเดียวคือยืนยันใบส่งของ (DO) — ที่นั่นตัดสต็อก ลงต้นทุน ออกใบแจ้งหนี้
+    // SO เก่า (ตัดสต็อกไปแล้วตอนยืนยันตามระบบเดิม) ยังกดสถานะเองได้เหมือนเดิม
+    if ((status === 'DELIVERED' || status === 'PARTIAL') && status !== existing.status && existing.legacy_stock_deducted !== 1) {
+      return res.status(409).json({ success: false, code: 'USE_DELIVERY_ORDER', message: 'กรุณายืนยันใบส่งของ (DO) เพื่อตัดสต็อกและออกใบกำกับภาษี' })
+    }
+
     // ตั้งไว้เฉพาะตอนเข้าเงื่อนไข "ยืนยัน SO ที่ผ่านประตูอนุมัติแบบ bypass" — ใช้บันทึกประวัติ
-    // (recordAutoAction) หลังตัดสต็อกสำเร็จด้านล่าง ไม่งั้นเป็น null คือไม่ต้องบันทึก
+    // (recordAutoAction) หลังยืนยันสำเร็จด้านล่าง ไม่งั้นเป็น null คือไม่ต้องบันทึก
     let confirmGateArgs: CreateRequestArgs | null = null
 
     if (status === 'CANCELLED' && !['ADMIN', 'MANAGER', 'MASTER', 'OWNER'].includes(req.user!.role)) {
@@ -434,16 +449,28 @@ router.put('/:id/status', async (req: Request, res: Response) => {
     // มีใบแจ้งหนี้ที่ยังไม่ยกเลิก → 409 (ยกเลิกใบแจ้งหนี้ก่อน) · เปลี่ยนสถานะ+คืนสต็อกอยู่ใน cancelSalesOrderNow
     if (status === 'CANCELLED' && existing.status !== 'CANCELLED') {
       assertSalesOrderCancellable(tenantId, existing)
+      if (db.prepare("SELECT 1 FROM delivery_orders WHERE tenant_id = ? AND sales_order_id = ? AND status != 'CANCELLED' LIMIT 1").get(tenantId, existing.id)) {
+        return res.status(409).json({ success: false, code: 'HAS_ACTIVE_DO', message: 'กรุณายกเลิกใบส่งของที่ผูกอยู่ก่อนยกเลิกคำสั่งขาย' })
+      }
+      // มัดจำที่ยังไม่ถูกตัดบิล ต้องเลือกคืนเงิน/เก็บเป็นเครดิตลูกค้า (ออกใบลดหนี้มัดจำในทรานแซกชันเดียวกับการยกเลิก)
+      const excessAction = req.body.excessAdvanceAction
+      if (!excessAction && getAdvanceSummaryForSO(tenantId, existing.id).advanceRemainingAmount > 0.005) {
+        return res.status(409).json({ success: false, code: 'ADVANCE_SETTLEMENT_REQUIRED', message: 'คำสั่งขายนี้มีเงินมัดจำคงเหลือ กรุณาเลือกคืนเงินหรือเก็บเป็นเครดิตลูกค้า' })
+      }
       let cancelGateArgs: CreateRequestArgs | null = null
       if (existing.status !== 'DRAFT') {
         const { pending, gateArgs } = gateSalesCancel({
           tenantId, user: req.user! as any, kind: 'sales_order', refId: existing.id, docNumber: existing.so_number,
-          docDate: existing.order_date || existing.created_at, amount: existing.total_amount, reason: req.body.reason,
+          docDate: existing.order_date || existing.created_at, amount: existing.total_amount, reason: req.body.reason, excessAdvanceAction: excessAction,
         })
         if (pending) return res.status(202).json(pendingCancelBody(pending, existing.so_number))
         cancelGateArgs = gateArgs
       }
-      const cancelled = cancelSalesOrderNow(tenantId, existing.id)
+      const cancelled = db.transaction(() => {
+        const c = cancelSalesOrderNow(tenantId, existing.id)
+        settleExcessAdvanceForSO(tenantId, existing.id, 0, { userId: req.user!.userId, role: req.user!.role }, excessAction, `ยกเลิกคำสั่งขาย ${existing.so_number}`)
+        return c
+      })()
       if (cancelGateArgs) recordAutoAction(cancelGateArgs)
       return res.json({ success: true, data: cancelled })
     }
@@ -478,49 +505,31 @@ router.put('/:id/status', async (req: Request, res: Response) => {
       confirmGateArgs = gateArgs
     }
 
-    // เช็ค stock ก่อน CONFIRMED
-    if (status === 'CONFIRMED') {
-      const stockEvaluation = evaluateSalesOrderStock(tenantId, req.params.id)
-      const shortItems = stockEvaluation.filter(it => it.isShort)
-      if (shortItems.length > 0) {
-        const details = shortItems.map(it => {
-          const sealedNote = it.sealedInBase > 0
-            ? ` (แกะแล้ว ${it.stockQty} + ในแพ็คอีก ${it.sealedQty} ${getUnitDisplayName(it.stockDisplayUnit || '')} = ${it.sealedInBase})`
-            : ''
-          return `${it.itemName || 'สินค้า'}: ต้องการ ${it.orderedQtyOriginal} ${it.soUnit || ''} มีในสต็อก ${it.availableTotal} ${it.stockUnit}${sealedNote}`
-        }).join(', ')
-        return res.status(400).json({ success: false, code: 'INSUFFICIENT_STOCK', message: `สต็อกไม่เพียงพอ: ${details}` })
-      }
-    }
-
+    // ยืนยัน SO ไม่บล็อกด้วยสต็อกอีกแล้ว (Sales Phase 2) — จองสต็อกเต็มจำนวนที่ค้างส่ง ไม่ตัดสต็อก ไม่ลงต้นทุน
+    // ของไม่พอ → คืน shortfall ให้หน้าเว็บเสนอสั่งผลิต (ข้ามได้) · ตัด/ลงต้นทุนจริงตอนยืนยันใบส่งของ
+    // เปลี่ยนสถานะกับจองอยู่ในทรานแซกชันเดียว — แปลงหน่วยไม่ได้ (UNCONVERTIBLE_UNIT) แล้ว SO ไม่ถูกยืนยันค้าง
     const now = new Date().toISOString()
-    // ตัด stock เมื่อยืนยัน SO — เดิมเช็คแค่ status === 'CONFIRMED' ไม่ดูว่าตัดไปแล้วหรือยัง
-    // ยิง PUT .../status ซ้ำ (ดับเบิลคลิก/เรียก API ซ้ำ) ตัดสต็อกซ้ำได้ทั้งที่สถานะไม่ได้
-    // เปลี่ยนจริง (เช่น ถูกยืนยันไปแล้วรอบก่อน) — เช็คจากหลักฐานจริงใน stock_movements แทน
-    // เปลี่ยนสถานะกับตัดสต็อกอยู่ในทรานแซกชันเดียว — เดิมตัดไม่ผ่าน (แปลงหน่วยไม่ได้/ของไม่พอ) แล้ว SO ค้าง
-    // CONFIRMED ทั้งที่สต็อกไม่ถูกตัด และกดยืนยันซ้ำไม่ได้เพราะสถานะไม่เปลี่ยน
-    let stockDeducted = false
+    let shortfall: ShortfallSummaryItem[] = []
     try {
       db.transaction(() => {
-        db.prepare("UPDATE sales_orders SET status = ?, updated_at = ? WHERE id = ? AND tenant_id = ?")
-          .run(status, now, req.params.id, tenantId)
-        if (status === 'CONFIRMED' && !soStockAlreadyDeducted(tenantId, existing.so_number)) {
-          deductStockForSO(tenantId, existing.id, existing.so_number)
-          stockDeducted = true
+        if (status === 'CONFIRMED') {
+          shortfall = confirmAndReserveSalesOrder(tenantId, existing.id, req.user!.userId).shortfall
+        } else {
+          db.prepare("UPDATE sales_orders SET status = ?, updated_at = ? WHERE id = ? AND tenant_id = ?")
+            .run(status, now, req.params.id, tenantId)
         }
       })()
     } catch (e: any) {
+      if (sendPhase2Error(res, e)) return
       if (status !== 'CONFIRMED') throw e
       return res.status(400).json({ success: false, message: `ยืนยันคำสั่งขายไม่สำเร็จ: ${e?.message || e}` })
     }
 
     const salesOrder = db.prepare('SELECT * FROM sales_orders WHERE id = ? AND tenant_id = ?').get(req.params.id, tenantId) as any
 
-    // กดสถานะ "ส่งของแล้ว" ต้องมีใบส่งของออกมาให้ลูกค้าเซ็นรับ ไม่ใช่แค่เปลี่ยนสีแถบสถานะ
-    // เดิมใบส่งของไม่มีทางเกิดเลย (ไม่มีหน้าไหนเรียก POST /delivery-orders ด้วยซ้ำ)
-    // ทั้งระบบจึงมีใบส่งของ 0 ใบ ทั้งที่มี SO ส่งของแล้ว 307 ใบ และป้าย "DO ×n"
-    // ในหน้าคำสั่งขายก็ไม่เคยขึ้น
-    if ((status === 'DELIVERED' || status === 'COMPLETED') && salesOrder) {
+    // SO เก่า (legacy) กดสถานะ "ส่งของแล้ว" เองได้ — ต้องมีใบส่งของออกมาให้ลูกค้าเซ็นรับ ไม่ใช่แค่เปลี่ยนสีแถบสถานะ
+    // SO ใหม่ไม่ผ่านตรงนี้: ส่งของ = สร้าง/ยืนยันใบส่งของจริงเท่านั้น
+    if ((status === 'DELIVERED' || status === 'COMPLETED') && salesOrder && salesOrder.legacy_stock_deducted === 1) {
       try {
         createDeliveryOrderForSO(tenantId, salesOrder.id, {
           createdBy: req.user!.userId,
@@ -536,26 +545,16 @@ router.put('/:id/status', async (req: Request, res: Response) => {
     // ไม่งั้น delivered_qty ไม่เคยขยับ หน้าคำสั่งขายขึ้น "เสร็จสิ้น · ค้างส่ง n" ตลอดไป
     if (status === 'COMPLETED' && salesOrder) closeShippedDeliveryOrders(tenantId, salesOrder)
 
-    if (stockDeducted) {
-      if (confirmGateArgs) recordAutoAction(confirmGateArgs)
+    // ผ่านเพราะ bypass → จดประวัติ (ไม่มีบัญชีลงตอนยืนยัน: ลงตอนยืนยันใบส่งของ/ออกใบแจ้งหนี้)
+    if (status === 'CONFIRMED' && confirmGateArgs) recordAutoAction(confirmGateArgs)
 
-      // No accounting entry here on purpose: sales/invoices.ts's POST /
-      // already books the real entry (Dr AR/COGS, Cr Revenue/VAT/Inventory,
-      // via createSalesJournal in ./shared) when an Invoice is created for
-      // this SO, and that endpoint doesn't check SO status — posting here too
-      // would double-book revenue+COGS once the SO is invoiced.
-      // (services/autoJournal.service.ts ซึ่งเคยเก็บ postSalesOrderConfirmed()/
-      // postPurchaseOrderReceived() ไว้เป็นตัวอย่าง ถูกลบทิ้งแล้ว 2026-09-14 —
-      // ไม่มีไฟล์ไหน import มันเลยสักบรรทัด และถ้าใครเอาไปต่อกับจุดยืนยัน
-      // จะกลายเป็นลงบัญชีซ้ำสองรอบทันที)
-    }
+    // คืนสต็อก + เลิกจองตอนยกเลิก SO อยู่ที่ cancelSalesOrderNow → restoreStockForSO (ยกเลิกออกจาก handler ตั้งแต่ด้านบนแล้ว)
 
-    // คืน stock ตอนยกเลิก SO ย้ายไป cancelSalesOrderNow (services/salesCancel.service.ts) — ยกเลิกออกจาก handler
-    // ตั้งแต่ด้านบนแล้ว (ผ่านประตูอนุมัติ sales_cancel) เงื่อนไข STOCK_DEDUCTED_STATUSES/soHasOut ตามเดิม
-
+    if (status === 'CONFIRMED') return res.json({ success: true, data: salesOrder, shortfall })
     res.json({ success: true, data: salesOrder })
   } catch (error) {
     if (error instanceof SalesCancelError) return res.status(error.status).json({ success: false, message: error.message })
+    if (sendPhase2Error(res, error)) return
     console.error('Update sales order status error:', error)
     res.status(500).json({ success: false, message: 'Failed to update status' })
   }
@@ -608,11 +607,10 @@ router.post('/:id/produce-shortfall', async (req: Request, res: Response) => {
   }
 })
 
-// POST create delivery order for this SO explicitly — ไว้ให้คลังออกใบส่งของได้โดยไม่ต้อง
-// รอกดเปลี่ยนสถานะเป็น DELIVERED/COMPLETED ก่อน (ซึ่งเป็นทางออกใบอัตโนมัติทางเดียวที่มีอยู่เดิม)
-// เอาเฉพาะของที่ยังค้างส่งเหมือน auto-DO — ไม่ตัดสต็อกซ้ำเพราะ createDeliveryOrderForSO()
-// ไม่แตะ stock_items/stock_movements เลย (สต็อกถูกตัดไปแล้วตั้งแต่ยืนยัน SO — deductStockForSO)
-router.post('/:id/delivery-order', async (req: Request, res: Response) => {
+// POST ออกใบส่งของจาก SO — ออกได้หลายใบ (ส่งทยอย) ระบุจำนวนรายบรรทัดได้ ไม่ระบุ = ของค้างส่งทั้งหมด
+// ไม่ตัดสต็อกตอนออกใบ (สต็อกถูกจองไว้ที่ SO) — ตัด/ลงต้นทุน/ออกใบแจ้งหนี้ตอนยืนยันใบส่งของ
+// autoConfirm = ออกแล้วยืนยันทันที ในทรานแซกชันเดียว (ของไม่พอ → ไม่เหลือใบร่างค้าง)
+async function createDeliveryOrderHandler(req: Request, res: Response) {
   try {
     const tenantId = req.user!.tenantId
     const so = db.prepare('SELECT * FROM sales_orders WHERE id = ? AND tenant_id = ?').get(req.params.id, tenantId) as any
@@ -620,26 +618,75 @@ router.post('/:id/delivery-order', async (req: Request, res: Response) => {
       return res.status(404).json({ success: false, message: 'Sales order not found' })
     }
 
-    const allowedStatuses = ['CONFIRMED', 'PROCESSING', 'READY', 'PARTIAL', 'DELIVERED', 'COMPLETED']
+    // SO เก่าที่ส่งของ/ปิดไปแล้วยังออกใบส่งของส่วนที่เหลือได้เหมือนเดิม
+    const allowedStatuses = ['CONFIRMED', 'PROCESSING', 'READY', 'PARTIAL', ...(so.legacy_stock_deducted === 1 ? ['DELIVERED', 'COMPLETED'] : [])]
     if (!allowedStatuses.includes(so.status)) {
-      return res.status(400).json({ success: false, message: `ออกใบส่งของไม่ได้ — สถานะ ${so.status} ต้องยืนยันคำสั่งขายก่อน` })
+      return res.status(400).json({ success: false, code: 'INVALID_STATUS', message: 'สถานะคำสั่งขายไม่สามารถออกใบส่งของได้' })
+    }
+    if (findPendingRequest(tenantId, 'doc_edit', 'sales_orders', so.id)) {
+      return res.status(409).json({ success: false, code: 'EDIT_PENDING_APPROVAL', message: 'คำสั่งขายนี้มีคำขอแก้ไขรออนุมัติ ไม่สามารถออกใบส่งของได้' })
     }
 
-    const existingDO = db.prepare("SELECT id FROM delivery_orders WHERE tenant_id = ? AND sales_order_id = ? AND status != 'CANCELLED' LIMIT 1")
-      .get(tenantId, so.id)
-    if (existingDO) {
-      return res.status(409).json({ success: false, message: 'มีใบส่งของสำหรับคำสั่งขายนี้อยู่แล้ว' })
-    }
-
-    const result = createDeliveryOrderForSO(tenantId, so.id, { createdBy: req.user!.userId })
+    const { deliveryDate, driverName, vehiclePlate, shippingAddress, notes, autoConfirm, items } = req.body || {}
+    let result: { id: string; doNumber: string } | null = null
+    let confirmed: any = null
+    db.transaction(() => {
+      result = createDeliveryOrderForSO(tenantId, so.id, { createdBy: req.user!.userId, deliveryDate, driverName, vehiclePlate, shippingAddress, notes, items })
+      if (result && autoConfirm) {
+        confirmed = confirmDeliveryOrder(tenantId, result.id, req.user!.userId)
+      }
+    })()
     if (!result) {
-      return res.status(400).json({ success: false, message: 'ไม่มีของค้างส่งให้ออกใบส่งของ' })
+      return res.status(400).json({ success: false, code: 'EMPTY_DO_LINES', message: 'ไม่มีของค้างส่งให้ออกใบส่งของ' })
     }
 
-    res.status(201).json({ success: true, data: { id: result.id, doNumber: result.do_number } })
+    res.status(201).json({ success: true, data: { id: (result as any).id, doNumber: (result as any).doNumber, ...(confirmed ? { confirmed } : {}) } })
   } catch (error) {
+    if (sendPhase2Error(res, error)) return
     console.error('Create delivery order for SO error:', error)
     res.status(500).json({ success: false, message: 'Failed to create delivery order' })
+  }
+}
+router.post('/:id/delivery-orders', createDeliveryOrderHandler)
+router.post('/:id/delivery-order', createDeliveryOrderHandler) // alias เดิม
+
+// PUT แก้รายการสินค้า SO ที่ยืนยันแล้ว (ก่อนมีใบส่งของ) — ยอดขึ้น/เท่าเดิม MANAGER+ ทำเลย · ยอดลดขออนุมัติ (202) · ปรับยอดจอง + จดประวัติ
+router.put('/:id/confirmed-items', async (req: Request, res: Response) => {
+  try {
+    const u = req.user!
+    const result = submitConfirmedSOEdit(u.tenantId, req.params.id,
+      { userId: u.userId, email: u.email, role: u.role, departments: u.departments, customPermissions: u.customPermissions }, req.body || {})
+    if (result.pending_approval) {
+      return res.status(202).json({ success: true, pending_approval: true, request_number: result.request_number, message: result.message })
+    }
+    res.json({ success: true, data: result.salesOrder, shortfall: result.shortfall })
+  } catch (error) {
+    if (sendPhase2Error(res, error)) return
+    console.error('Edit confirmed sales order error:', error)
+    res.status(500).json({ success: false, message: 'Failed to edit confirmed sales order' })
+  }
+})
+
+router.get('/:id/edit-logs', async (req: Request, res: Response) => {
+  try {
+    const tenantId = req.user!.tenantId
+    if (!db.prepare('SELECT 1 FROM sales_orders WHERE id = ? AND tenant_id = ?').get(req.params.id, tenantId)) {
+      return res.status(404).json({ success: false, message: 'Sales order not found' })
+    }
+    res.json({ success: true, data: getSalesOrderEditLogs(tenantId, req.params.id) })
+  } catch (error) {
+    console.error('Get SO edit logs error:', error)
+    res.status(500).json({ success: false, message: 'Failed to fetch edit logs' })
+  }
+})
+
+router.get('/:id/draft-invoice', async (req: Request, res: Response) => {
+  try {
+    res.json({ success: true, data: computeDraftInvoicePreview(req.user!.tenantId, req.params.id) })
+  } catch (error) {
+    if (sendPhase2Error(res, error)) return
+    console.error('Draft invoice preview error:', error)
+    res.status(500).json({ success: false, message: 'Failed to build draft invoice' })
   }
 })
 

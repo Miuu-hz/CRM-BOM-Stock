@@ -19,6 +19,10 @@ export interface StockItem {
   packFactor?: number | null
   /** quantity + sealed packs converted to base units. */
   availableTotal?: number
+  /** Reservation model (sales phase 2): on hand / reserved by open SOs / on hand - reserved (may be < 0 = still to produce). */
+  onHandQty?: number
+  reservedQty?: number
+  availableQty?: number
   canUnpack?: boolean
   minStock: number
   maxStock: number
@@ -148,6 +152,9 @@ function mapStockItem(item: any): StockItem {
     displayQuantity: item.display_quantity !== undefined ? item.display_quantity : item.displayQuantity,
     packFactor: item.pack_factor !== undefined ? item.pack_factor : item.packFactor,
     availableTotal: item.available_total !== undefined ? item.available_total : item.availableTotal,
+    onHandQty: item.on_hand_qty !== undefined ? item.on_hand_qty : item.onHandQty,
+    reservedQty: item.reserved_qty !== undefined ? item.reserved_qty : item.reservedQty,
+    availableQty: item.available_qty !== undefined ? item.available_qty : item.availableQty,
     canUnpack: item.can_unpack !== undefined ? item.can_unpack : item.canUnpack,
     unitCost: item.unit_cost !== undefined ? item.unit_cost : item.unitCost,
     unitPrice: item.unit_price !== undefined ? item.unit_price : item.unitPrice,

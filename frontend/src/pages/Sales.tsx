@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { motion } from 'framer-motion'
-import {FileText, ShoppingCart, Receipt, Plus, Search, CheckCircle, Clock, AlertCircle, DollarSign, TrendingUp, Package, RotateCcw, LayoutTemplate, LayoutList, LayoutGrid, ChevronRight, ArrowRight, X, Store, ShoppingBag, Ban, ChevronDown, ChevronUp, Banknote, QrCode, Printer, Trash2, Pencil, AlertTriangle, Check} from 'lucide-react'
+import {FileText, ShoppingCart, Receipt, Plus, Search, CheckCircle, Clock, AlertCircle, DollarSign, TrendingUp, Package, RotateCcw, LayoutTemplate, LayoutList, LayoutGrid, ChevronRight, ArrowRight, X, Store, ShoppingBag, Ban, ChevronDown, ChevronUp, Banknote, QrCode, Printer, Trash2, Pencil, AlertTriangle, Check, Layers} from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import api from '../services/api'
 import posService, { shiftErrorCode, openBillNumbers, expectedShiftCash } from '../services/pos.service'
@@ -27,6 +27,11 @@ import { calcVat, calcDocTotals, type VatMode, vatModeOf, vatModeToFields, defau
 import { priceForSaleUnit, applyRepricedRow } from '../utils/salePrice'
 import { ProduceShortfallDialog } from '../components/sales/ProduceShortfallDialog'
 import { SearchableDropdown } from '../components/common/SearchableDropdown'
+import { CreateOrConfirmDOModal } from '../components/sales/CreateOrConfirmDOModal'
+import { AdvancePaymentModal, ExcessAdvanceSettlementFields } from '../components/sales/AdvancePaymentModal'
+import { ConfirmedSOEditModal } from '../components/sales/ConfirmedSOEditModal'
+import { DraftInvoicePreviewModal } from '../components/sales/DraftInvoicePreviewModal'
+import type { AdvanceReceiptRow, AdvanceApplicationSummary, ExcessAdvanceAction } from '../types/salesPhase2'
 
 // Types
 // รายการเดียวในฟีด "ความเคลื่อนไหวล่าสุด" — มาจากคิวรี UNION ฝั่ง backend
@@ -127,6 +132,9 @@ interface CreditNote {
   customer_name: string
   customer_code: string
   invoice_number: string
+  /** ใบลดหนี้ของใบรับเงินมัดจำ — ไม่มี invoice_number แต่มี advance_number แทน */
+  advance_receipt_id?: string | null
+  advance_number?: string | null
   credit_date: string
   total_amount: number
   reason: string
@@ -245,7 +253,7 @@ const STATUS_CONFIG: Record<string, { labelKey: string; bg: string; text: string
   REJECTED:   { labelKey: 'sales.status.rejected',     bg: 'bg-[var(--danger-soft)]',     text: 'text-red-300' },
   EXPIRED:    { labelKey: 'sales.status.expired',      bg: 'bg-gray-500/15',    text: 'text-[var(--fg-3)]' },
   CANCELLED:  { labelKey: 'sales.status.cancelled',    bg: 'bg-[var(--danger-soft)]',     text: 'text-red-300' },
-  CONFIRMED:  { labelKey: 'sales.status.confirmed',    bg: 'bg-cyan-500/15',    text: 'text-cyan-300' },
+  CONFIRMED:  { labelKey: 'sales.status.confirmedReserved', bg: 'bg-cyan-500/15',    text: 'text-cyan-300' },
   PROCESSING: { labelKey: 'sales.status.processing',   bg: 'bg-yellow-500/15',  text: 'text-yellow-300' },
   READY:      { labelKey: 'sales.status.readyToShip',  bg: 'bg-purple-500/15',  text: 'text-purple-300' },
   SHIPPED:    { labelKey: 'sales.status.shipped',      bg: 'bg-blue-500/15',    text: 'text-blue-300' },
@@ -960,6 +968,7 @@ const Sales = () => {
   const [detailDO, setDetailDO]             = useState<DeliveryOrder | null>(null)
   const [convertQT, setConvertQT]           = useState<Quotation | null>(null)  // QT → SO
   const [produceShortfallSO, setProduceShortfallSO] = useState<{ id: string; so_number?: string } | null>(null)
+  const [confirmDO, setConfirmDO]           = useState<DeliveryOrder | null>(null)  // ยืนยันส่งของ (DO_CONFIRM)
 
   // Prime the bank-account cache (used by print templates for the QR/payment block)
   // — mirrors how Stock.tsx primes getCachedCompanySettings() on mount.
@@ -1198,17 +1207,16 @@ const Sales = () => {
     try {
       const result = await salesService.updateSOStatus(id, status)
       if (result?.pending_approval) toast.success(result.message || t('sales.status.pendingApproval'))
-      else toast.success(t('sales.toast.statusUpdated'))
+      else if (result?.shortfall?.length) {
+        // ยืนยันแล้วจองสต็อกเรียบร้อย (ไม่บล็อก) — ของไม่พอแค่เสนอให้สั่งผลิต
+        toast.success(t('sales.shortfall.confirmedToast', 'ยืนยันคำสั่งขายและจองสต็อกแล้ว — มีสินค้าไม่พอพร้อมขาย'))
+        setProduceShortfallSO({ id, so_number: salesOrders.find(o => o.id === id)?.so_number })
+      } else toast.success(t('sales.toast.statusUpdated'))
       fetchSalesOrders()
       // กด "ส่งของแล้ว" แล้ว backend ออกใบส่งของให้อัตโนมัติ ต้องโหลดมาใหม่
       // ไม่งั้นป้าย "DO ×n" ในแถวคำสั่งขายจะยังไม่ขึ้นจนกว่าจะเข้าแท็บใบส่งของ
       if (status === 'DELIVERED' || status === 'COMPLETED') fetchDeliveryOrders()
     } catch (err: any) {
-      if (status === 'CONFIRMED' && err?.response?.status === 400 && err?.response?.data?.code === 'INSUFFICIENT_STOCK') {
-        const so = salesOrders.find(o => o.id === id)
-        setProduceShortfallSO({ id, so_number: so?.so_number })
-        return
-      }
       toast.error(err?.response?.data?.message || t('sales.toast.statusUpdateFailed'))
     }
   }
@@ -2050,7 +2058,7 @@ const Sales = () => {
             items.map((cn, i) => {
               const open = () => handleViewDetail(cn, t('sales.docType.creditNote'))
               return docRow(cn.id, i, open, {
-                number: docNo(cn.cn_number, cn.invoice_number ? refChip(`INV: ${cn.invoice_number}`) : null),
+                number: docNo(cn.cn_number, cn.invoice_number ? refChip(`INV: ${cn.invoice_number}`) : cn.advance_number ? refChip(`ADV: ${cn.advance_number}`, 'text-cyan-400 bg-cyan-500/10') : null),
                 party: partyCell(cn.customer_name, cn.reason),
                 date: formatDate(cn.credit_date),
                 progress: <StatusBadge status={cn.status} />,
@@ -2072,7 +2080,7 @@ const Sales = () => {
                 <div className="flex justify-between items-start mb-3">
                   <div>
                     <p className="font-mono text-sm font-semibold text-danger">{cn.cn_number}</p>
-                    <p className="text-xs text-[var(--fg-4)]">INV: {cn.invoice_number}</p>
+                    <p className="text-xs text-[var(--fg-4)]">{cn.invoice_number ? `INV: ${cn.invoice_number}` : cn.advance_number ? `ADV: ${cn.advance_number}` : ''}</p>
                     <p className="text-[var(--fg-1)] font-medium mt-0.5">{cn.customer_name}</p>
                     <p className="text-xs text-[var(--fg-4)]">{cn.customer_code}</p>
                   </div>
@@ -2206,10 +2214,11 @@ const Sales = () => {
                 date: formatDate(do_.delivery_date),
                 progress: <StagePips view={deadView(doStages, do_.status) ?? { stages: doStages, idx: Math.max(0, DO_FLOW.indexOf(do_.status)) }} />,
                 next: <NextStepCell step={do_.status === 'CANCELLED' ? cancelledStep
-                  : next ? { kind: 'action', label: next.label, onClick: () => handleUpdateDOStatus(do_.id, next.status) }
+                  : next ? { kind: 'action', label: next.label, onClick: () => next.status === 'DELIVERED' ? setConfirmDO(do_) : handleUpdateDOStatus(do_.id, next.status) }
                   : { kind: 'done', label: t('sales.nextStep.delivered') }} />,
                 menu: <RowMenu label={t('purchase.rowMenu.more')} items={[
                   viewItem(open),
+                  ...(['DRAFT', 'READY', 'SHIPPED'].includes(do_.status) ? [{ label: t('sales.do.confirmShip', 'ยืนยันส่งของ'), onClick: () => setConfirmDO(do_) }] : []),
                   ...(do_.status === 'DRAFT' ? [{ label: t('sales.common.delete'), onClick: () => handleDeleteDO(do_.id), danger: true }] : []),
                 ]} />,
               })
@@ -2243,7 +2252,7 @@ const Sales = () => {
                       {t('sales.viewDetails')}
                     </button>
                     {next && (
-                      <button onClick={e => { e.stopPropagation(); handleUpdateDOStatus(do_.id, next.status) }}
+                      <button onClick={e => { e.stopPropagation(); next.status === 'DELIVERED' ? setConfirmDO(do_) : handleUpdateDOStatus(do_.id, next.status) }}
                         className={`flex-1 py-1.5 text-xs rounded-lg flex items-center justify-center gap-1 ${next.color}`}>
                         <CheckCircle className="w-3 h-3" /> {next.label}
                       </button>
@@ -2569,16 +2578,23 @@ const Sales = () => {
         <SODetailModal
           salesOrder={detailSO}
           onClose={() => setDetailSO(null)}
-          onRefresh={() => { fetchSalesOrders(); fetchInvoices(true) }}
+          onRefresh={() => { fetchSalesOrders(); fetchInvoices(true); fetchDeliveryOrders(true) }}
           onCreateInvoice={() => { setDetailSO(null); fetchInvoices(); setActiveTab('invoices') }}
           companyName={tenant?.name}
-          hasDeliveryOrder={deliveryOrders.some(d => d.so_number === detailSO.so_number && d.status !== 'CANCELLED')}
-          onIssueDO={() => handleIssueDeliveryOrder(detailSO.id)}
+          deliveryOrders={deliveryOrders.filter(d => d.so_number === detailSO.so_number && d.status !== 'CANCELLED')}
           onConfirmShortfall={(so) => setProduceShortfallSO({ id: so.id, so_number: so.so_number })}
+        />
+      )}
+      {confirmDO && (
+        <ConfirmDOLoader
+          deliveryOrder={confirmDO}
+          onClose={() => setConfirmDO(null)}
+          onDone={() => { setConfirmDO(null); fetchDeliveryOrders(true); fetchSalesOrders(); fetchInvoices(true) }}
         />
       )}
       {produceShortfallSO && (
         <ProduceShortfallDialog
+          mode="suggestion"
           salesOrderId={produceShortfallSO.id}
           soNumber={produceShortfallSO.so_number}
           onClose={() => setProduceShortfallSO(null)}
@@ -3807,7 +3823,7 @@ function CreateSOModal({ sourceQuotation, onClose, onSaved, editData }: {
 // ─── Sales Order Detail Modal ─────────────────────────────────────────────────
 // เส้นทางเอกสารของดีล: ใบเสนอราคา → ใบสั่งขาย → ใบส่งของ → ใบแจ้งหนี้ → เก็บเงิน
 // ต่างจาก Status Flow ด้านบนตรงที่ไล่ตามสายเอกสารจริง และบอกว่าเงินเข้าครบหรือยัง
-function DealTimeline({ soId }: { soId: string }) {
+function DealTimeline({ soId, advances, onLoaded }: { soId: string; advances?: AdvanceReceiptRow[]; onLoaded?: (d: any) => void }) {
   const { t } = useTranslation()
   const [data, setData] = useState<any>(null)
   const [loading, setLoading] = useState(true)
@@ -3815,10 +3831,11 @@ function DealTimeline({ soId }: { soId: string }) {
   useEffect(() => {
     let alive = true
     api.get(`/receivables/deal-timeline/${soId}`)
-      .then(r => { if (alive) setData(r.data.data) })
+      .then(r => { if (alive) { setData(r.data.data); onLoaded?.(r.data.data) } })
       .catch(() => {})
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [soId])
 
   if (loading) return <div className="h-20 rounded-lg bg-[var(--surface-2)] animate-pulse" />
@@ -3826,18 +3843,29 @@ function DealTimeline({ soId }: { soId: string }) {
 
   const fmtB = (n: number) => `฿${Math.round(n).toLocaleString('th-TH')}`
 
+  // SO → ADV → DO/INV → RC: แทรกใบรับมัดจำต่อท้ายใบสั่งขาย (ถ้า backend ยังไม่ส่งขั้นนี้มาเอง)
+  const live = (advances || []).filter(a => a.status !== 'CANCELLED')
+  const stages: any[] = [...data.stages]
+  if (live.length && !stages.some(s => /adv/i.test(s.key))) {
+    const at = stages.findIndex(s => s.key === 'salesOrder')
+    stages.splice(at + 1, 0, {
+      key: 'advance', done: true, docNumber: live.length > 1 ? `${live[0].advance_number} +${live.length - 1}` : live[0].advance_number,
+      amount: live.reduce((s, a) => s + Number(a.total_amount || 0), 0),
+    })
+  }
+
   return (
     <div className="rounded-lg border border-[var(--border)] p-3">
       <p className="text-xs font-semibold text-[var(--fg-2)] mb-2.5">{t('sales.dealTimeline.title')}</p>
       <div className="flex items-stretch gap-1 overflow-x-auto pb-1">
-        {data.stages.map((s: any, i: number) => (
+        {stages.map((s: any, i: number) => (
           <div key={s.key} className="flex items-center gap-1 shrink-0">
             <div className={`min-w-[94px] rounded-lg px-2.5 py-2 border ${s.done ? 'border-success/30 bg-[var(--success-soft)]' : 'border-[var(--border)] bg-[var(--surface-2)]'}`}>
-              <p className={`text-[10px] font-medium ${s.done ? 'text-success' : 'text-[var(--fg-4)]'}`}>{t(`sales.dealTimeline.${s.key}`)}</p>
+              <p className={`text-[10px] font-medium ${s.done ? 'text-success' : 'text-[var(--fg-4)]'}`}>{String(t(`sales.dealTimeline.${s.key}`, s.key === 'advance' ? 'ใบรับมัดจำ (ADV)' : s.key))}</p>
               <p className="text-[11px] font-mono text-[var(--fg-2)] truncate">{s.docNumber || '—'}</p>
               {s.amount != null && <p className="text-[11px] font-semibold text-[var(--fg-1)] tabular-nums">{fmtB(s.amount)}</p>}
             </div>
-            {i < data.stages.length - 1 && <ArrowRight className="w-3 h-3 text-[var(--fg-4)] shrink-0" />}
+            {i < stages.length - 1 && <ArrowRight className="w-3 h-3 text-[var(--fg-4)] shrink-0" />}
           </div>
         ))}
       </div>
@@ -3850,11 +3878,11 @@ function DealTimeline({ soId }: { soId: string }) {
   )
 }
 
-function SODetailModal({ salesOrder, onClose, onRefresh, onCreateInvoice, companyName, hasDeliveryOrder, onIssueDO, onConfirmShortfall }: {
+function SODetailModal({ salesOrder, onClose, onRefresh, onCreateInvoice, companyName, deliveryOrders = [], onConfirmShortfall }: {
   salesOrder: SalesOrder; onClose: () => void; onRefresh: () => void; onCreateInvoice: () => void; companyName?: string
-  /** มีใบส่งของของ SO นี้แล้วหรือยัง — ถ้ามีแล้วไม่ต้องเสนอปุ่มออกใบส่งของอีก */
-  hasDeliveryOrder?: boolean
-  onIssueDO?: () => Promise<void>
+  /** ใบส่งของที่ยังไม่ยกเลิกของ SO นี้ (1..N ใบ) */
+  deliveryOrders?: DeliveryOrder[]
+  /** เปิดกล่องเสนอสั่งผลิตส่วนที่ขาด (SO ยืนยัน+จองสต็อกแล้ว ไม่บล็อก) */
   onConfirmShortfall?: (so: SalesOrder) => void
 }) {
   const { t } = useTranslation()
@@ -3869,15 +3897,67 @@ function SODetailModal({ salesOrder, onClose, onRefresh, onCreateInvoice, compan
   const [loading, setLoading] = useState(true)
   const [updating, setUpdating] = useState(false)
   const [creatingInv, setCreatingInv] = useState(false)
-  const [issuingDO, setIssuingDO] = useState(false)
   const [showSourceDoc, setShowSourceDoc] = useState(false)
   const [editingPo, setEditingPo] = useState(false)
   const [poDraft, setPoDraft] = useState('')
   const [savingPo, setSavingPo] = useState(false)
+  // Sales Phase 2/3 — มัดจำ / ใบส่งของหลายใบ / ร่างใบแจ้งหนี้ / แก้รายการหลังยืนยัน
+  const canEditUp = ['MANAGER', 'ADMIN', 'MASTER', 'OWNER'].includes(user?.role || '')
+  const [adv, setAdv] = useState<{ receipts: AdvanceReceiptRow[]; summary: AdvanceApplicationSummary } | null>(null)
+  const [timeline, setTimeline] = useState<any>(null)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [showAdvance, setShowAdvance] = useState(false)
+  const [showCreateDO, setShowCreateDO] = useState(false)
+  const [confirmDOrow, setConfirmDOrow] = useState<DeliveryOrder | null>(null)
+  const [showDraftInv, setShowDraftInv] = useState(false)
+  const [showEditItems, setShowEditItems] = useState(false)
+  const [editProducts, setEditProducts] = useState<Product[]>([])
+  const [showCancel, setShowCancel] = useState(false)
+  const [excess, setExcess] = useState<ExcessAdvanceAction>({ settlementChoice: 'CUSTOMER_CREDIT' })
+  const [voidingAdv, setVoidingAdv] = useState<string | null>(null)
 
   useEffect(() => {
     salesService.getSalesOrder(salesOrder.id).then(r => setDetail(r.data)).catch(() => toast.error(t('sales.error.loadOrders'))).finally(() => setLoading(false))
-  }, [salesOrder.id, salesOrder.status])
+  }, [salesOrder.id, salesOrder.status, reloadKey])
+
+  // เงินมัดจำ — DRAFT/PENDING ยังรับไม่ได้ จึงไม่ต้องโหลด
+  useEffect(() => {
+    if (['DRAFT', 'PENDING_APPROVAL'].includes(salesOrder.status)) return
+    salesService.listAdvanceReceipts(salesOrder.id).then(setAdv).catch(() => {})
+  }, [salesOrder.id, salesOrder.status, reloadKey])
+
+  /** โหลด SO/มัดจำใหม่ + บอกหน้าแม่ให้รีเฟรชรายการ */
+  const reloadAll = () => { setReloadKey(k => k + 1); onRefresh() }
+  /** SO ยืนยัน/แก้รายการแล้วของไม่พอ → เสนอสั่งผลิต (ไม่บล็อก) */
+  const suggestShortfall = (res: { shortfall?: any[] }) => {
+    if (res?.shortfall?.length) {
+      toast.success(t('sales.shortfall.confirmedToast', 'ยืนยันคำสั่งขายและจองสต็อกแล้ว — มีสินค้าไม่พอพร้อมขาย'))
+      onConfirmShortfall?.(salesOrder)
+    }
+  }
+  const openEditItems = async () => {
+    try { if (!editProducts.length) setEditProducts(await salesService.getProducts()) } catch { /* ใช้รายการว่าง — ยังแก้จำนวน/ราคาได้ */ }
+    setShowEditItems(true)
+  }
+
+  const printAdv = (row: AdvanceReceiptRow, fmt: 'a4' | 'thermal') => {
+    const co = getCachedCompanySettings()
+    const bank = getCachedDefaultBankAccount()
+    printBill('adv', { ...row, _company: co.name || '-', _companyAddress: co.address || '', _companyTax: co.tax_id || '', _companyPhone: co.phone || '', _companyLogo: co.logo_base64 || '', _bankName: bank?.bank_name || '', _bankAccountName: bank?.account_name || '', _bankAccountNumber: bank?.account_number || '', _bankQrImage: bank?.qr_code_base64 || '' }, fmt)
+  }
+
+  const voidAdv = async (row: AdvanceReceiptRow) => {
+    const reason = window.prompt(t('sales.advance.voidReason', 'เหตุผลที่ยกเลิกใบรับเงินมัดจำ'))
+    if (!reason?.trim()) return
+    setVoidingAdv(row.id)
+    try {
+      const res = await salesService.voidAdvanceReceipt(row.id, reason.trim())
+      // 202 = ส่งขออนุมัติ (ยังไม่ยกเลิกจนกว่าผู้อนุมัติยืนยัน)
+      toast.success(res?.pending_approval ? (res.message || t('sales.advance.voidPending', 'ส่งคำขอยกเลิกใบรับเงินมัดจำให้ผู้อนุมัติแล้ว')) : t('sales.advance.voided', 'ยกเลิกใบรับเงินมัดจำแล้ว'))
+      reloadAll()
+    } catch (err: any) { toast.error(err?.response?.data?.message || t('sales.advance.voidFailed', 'ยกเลิกใบรับเงินมัดจำไม่สำเร็จ')) }
+    finally { setVoidingAdv(null) }
+  }
 
   const handleSaveSODueDate = async (nextDue: string | null) => {
     try {
@@ -3914,26 +3994,28 @@ function SODetailModal({ salesOrder, onClose, onRefresh, onCreateInvoice, compan
     printBill('so', { ...detail, _company: co.name || '-', _companyAddress: co.address || '', _companyTax: co.tax_id || '', _companyPhone: co.phone || '', _companyLogo: co.logo_base64 || '', _bankName: bank?.bank_name || '', _bankAccountName: bank?.account_name || '', _bankAccountNumber: bank?.account_number || '', _bankQrImage: bank?.qr_code_base64 || '' }, 'a4')
   }
 
-  const updateStatus = async (status: string) => {
+  const advRemaining = Number(adv?.summary.advanceRemainingAmount) || 0
+  const updateStatus = async (status: string, extra?: { excessAdvanceAction?: ExcessAdvanceAction }) => {
     setUpdating(true)
     try {
-      const result = await salesService.updateSOStatus(salesOrder.id, status)
+      const result = await salesService.updateSOStatus(salesOrder.id, status, extra)
       if (result?.pending_approval) {
         // ยืนยัน SO ที่ต้องอนุมัติ หรือยกเลิก SO (ต้องขออนุมัติเสมอ) — ยังไม่เปลี่ยนสถานะจนกว่าผู้อนุมัติยืนยัน
         toast.success(result.message || 'ส่งคำขออนุมัติแล้ว กรุณารอ Approver ยืนยัน')
+      } else if (result?.shortfall?.length) {
+        suggestShortfall(result)
       } else {
         toast.success(t('sales.toast.statusUpdated'))
       }
       onRefresh()
       onClose()
     } catch (err: any) {
-      if (status === 'CONFIRMED' && err?.response?.status === 400 && err?.response?.data?.code === 'INSUFFICIENT_STOCK') {
-        onConfirmShortfall?.(salesOrder)
-        return
-      }
+      // มีมัดจำคงเหลือแต่ยังไม่ได้เลือกคืนเงิน/เก็บเป็นเครดิต → เปิดหน้าเลือก
+      if (err?.response?.data?.code === 'ADVANCE_SETTLEMENT_REQUIRED') { setShowCancel(true); return }
       toast.error(err?.response?.data?.message || t('sales.toast.statusUpdateFailed'))
     } finally { setUpdating(false) }
   }
+  const onCancelClick = () => advRemaining > 0.005 ? setShowCancel(true) : updateStatus('CANCELLED')
 
   const handleCreateInvoice = async () => {
     setCreatingInv(true)
@@ -3945,17 +4027,22 @@ function SODetailModal({ salesOrder, onClose, onRefresh, onCreateInvoice, compan
     finally { setCreatingInv(false) }
   }
 
-  const handleIssueDO = async () => {
-    if (!onIssueDO) return
-    setIssuingDO(true)
-    try { await onIssueDO() } finally { setIssuingDO(false) }
-  }
-
   const fmtD = (s: string) => s ? new Date(s).toLocaleDateString('th-TH') : '-'
 
-  const SO_FLOW = ['DRAFT', 'CONFIRMED', 'PROCESSING', 'READY', 'DELIVERED', 'COMPLETED']
-  const nextStatus: Record<string, string> = { DRAFT: 'CONFIRMED', CONFIRMED: 'PROCESSING', PROCESSING: 'READY', READY: 'DELIVERED', PARTIAL: 'DELIVERED', DELIVERED: 'COMPLETED' }
+  // SO หลัง Phase 2: ส่งของ/ออกบิลผ่านใบส่งของ (DO) เท่านั้น — READY/PARTIAL → DELIVERED มือใช้ได้เฉพาะ SO เก่า (legacy)
+  const legacySO = Number(detail?.legacy_stock_deducted) === 1
+  const SO_FLOW = ['DRAFT', 'CONFIRMED', 'PROCESSING', 'READY', 'PARTIAL', 'DELIVERED', 'COMPLETED']
+  const nextStatus: Record<string, string> = { DRAFT: 'CONFIRMED', CONFIRMED: 'PROCESSING', PROCESSING: 'READY', DELIVERED: 'COMPLETED' }
+  if (legacySO) { nextStatus.READY = 'DELIVERED'; nextStatus.PARTIAL = 'DELIVERED' }
   const nextLabel: Record<string, string> = { DRAFT: t('sales.soActions.confirmSO'), CONFIRMED: t('sales.soActions.startProcessing'), PROCESSING: t('sales.status.readyToShip'), READY: t('sales.status.delivered'), PARTIAL: t('sales.status.delivered'), DELIVERED: t('sales.status.completed') }
+
+  // ยอดค้างส่ง/สถานะที่เปิดปุ่มได้ (ตามสัญญา §8.2)
+  const remainingToDeliver = (detail?.items || []).reduce((s: number, it: any) => s + Math.max(0, (Number(it.quantity) || 0) - (Number(it.delivered_qty) || 0)), 0)
+  const activeDOs = deliveryOrders.filter(d => d.status !== 'CANCELLED')
+  const canCreateDO = !!detail && ['CONFIRMED', 'PROCESSING', 'READY', 'PARTIAL'].includes(salesOrder.status) && remainingToDeliver > 0
+  const canEditItems = !!detail && ['CONFIRMED', 'PROCESSING', 'READY'].includes(salesOrder.status) && activeDOs.length === 0
+  const canReceiveAdvance = !!adv && !['DRAFT', 'PENDING_APPROVAL', 'CANCELLED'].includes(salesOrder.status) && Number(adv.summary.maxReceivableAdvance) > 0.005
+  const canDraftInv = !!detail && ['CONFIRMED', 'PROCESSING', 'READY', 'PARTIAL'].includes(salesOrder.status) && !legacySO
 
   const dead = ['CANCELLED', 'REJECTED'].includes(salesOrder.status)
     ? t(STATUS_CONFIG[salesOrder.status]?.labelKey as any || 'sales.status.cancelled')
@@ -3998,7 +4085,7 @@ function SODetailModal({ salesOrder, onClose, onRefresh, onCreateInvoice, compan
         {canCancelDoc && !['CANCELLED', 'COMPLETED'].includes(salesOrder.status) && (
           <button
             type="button"
-            onClick={() => updateStatus('CANCELLED')}
+            onClick={onCancelClick}
             disabled={updating}
             className={btnDanger}
           >
@@ -4033,15 +4120,34 @@ function SODetailModal({ salesOrder, onClose, onRefresh, onCreateInvoice, compan
             {t('sales.detail.pendingApprovalBanner', { defaultValue: 'รออนุมัติจาก Approver' })}
           </span>
         )}
-        {!hasDeliveryOrder && onIssueDO && ['CONFIRMED', 'PROCESSING', 'READY', 'PARTIAL', 'DELIVERED', 'COMPLETED'].includes(salesOrder.status) && (
-          <button
-            type="button"
-            onClick={handleIssueDO}
-            disabled={issuingDO}
-            className={btnSecondary}
-          >
-            {issuingDO ? <div className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" /> : <Package className="w-4 h-4" />}
-            <span>{t('sales.actions.issueDeliveryOrder')}</span>
+        {canReceiveAdvance && (
+          <button type="button" onClick={() => setShowAdvance(true)} className={btnSecondary}>
+            <Banknote className="w-4 h-4" />
+            <span>{t('sales.advance.receive', 'รับเงินมัดจำ')}</span>
+          </button>
+        )}
+        {canDraftInv && (
+          <button type="button" onClick={() => setShowDraftInv(true)} className={btnSecondary}>
+            <FileText className="w-4 h-4" />
+            <span>{t('sales.draftInvoice.view', 'ดูร่างใบแจ้งหนี้')}</span>
+          </button>
+        )}
+        {canEditItems && (
+          <button type="button" onClick={openEditItems} className={btnSecondary}>
+            <Pencil className="w-4 h-4" />
+            <span>{t('sales.soEdit.button', 'แก้ไขรายการ')}</span>
+          </button>
+        )}
+        {!!detail && !legacySO && ['CONFIRMED', 'PROCESSING', 'READY', 'PARTIAL'].includes(salesOrder.status) && onConfirmShortfall && (
+          <button type="button" onClick={() => onConfirmShortfall(salesOrder)} className={btnSecondary}>
+            <Layers className="w-4 h-4" />
+            <span>{t('sales.shortfall.produceBtn', 'สั่งผลิตส่วนที่ขาด')}</span>
+          </button>
+        )}
+        {canCreateDO && (
+          <button type="button" onClick={() => setShowCreateDO(true)} className={btnSecondary}>
+            <Package className="w-4 h-4" />
+            <span>{t('sales.do.create', 'ออกใบส่งของ (DO)')}</span>
           </button>
         )}
         {canEditFinancials && !loading && detail && ['CONFIRMED', 'PROCESSING', 'READY', 'PARTIAL', 'DELIVERED', 'COMPLETED'].includes(salesOrder.status) && (
@@ -4054,7 +4160,7 @@ function SODetailModal({ salesOrder, onClose, onRefresh, onCreateInvoice, compan
             <span>{t('sales.actions.editFinancials', { defaultValue: 'แก้ไข VAT / ราคา' })}</span>
           </button>
         )}
-        {['CONFIRMED', 'PROCESSING', 'READY', 'PARTIAL', 'DELIVERED', 'COMPLETED'].includes(salesOrder.status) && (
+        {legacySO && ['CONFIRMED', 'PROCESSING', 'READY', 'PARTIAL', 'DELIVERED', 'COMPLETED'].includes(salesOrder.status) && (
           <button
             type="button"
             onClick={handleCreateInvoice}
@@ -4101,14 +4207,88 @@ function SODetailModal({ salesOrder, onClose, onRefresh, onCreateInvoice, compan
           <div className="flex-1 min-w-0 overflow-x-auto">
             <StatusFlow
               steps={SO_FLOW.map(s => ({ key: s, label: t(STATUS_CONFIG[s]?.labelKey as any || s) }))}
-              current={salesOrder.status === 'PARTIAL' ? 'READY' : salesOrder.status}
+              current={salesOrder.status}
               dead={dead}
             />
           </div>
           <StatusBadge payment status={salesOrder.payment_status} />
         </div>
 
-        <DealTimeline soId={salesOrder.id} />
+        <DealTimeline soId={salesOrder.id} advances={adv?.receipts} onLoaded={setTimeline} />
+
+        {/* สรุปเงิน: ยอดสั่งซื้อ / มัดจำ / ออกบิลแล้ว / ค้างชำระ */}
+        {adv && (() => {
+          const s = adv.summary
+          const paidOnInv = (timeline?.invoices || []).reduce((sum: number, i: any) => sum + (Number(i.paid_amount) || 0), 0)
+          const balance = Math.max(0, (Number(s.orderedAmount) || 0) - (Number(s.advanceReceivedAmount) || 0) - paidOnInv)
+          const fb = (n: number) => `฿${(Number(n) || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+          const cards = [
+            { label: t('sales.money.ordered', 'ยอดสั่งซื้อสุทธิ'), value: fb(s.orderedAmount), sub: '' },
+            { label: t('sales.money.advance', 'รับมัดจำแล้ว'), value: fb(s.advanceReceivedAmount), sub: `${t('sales.money.advanceLeft', 'คงเหลือตัดบิล')} ${fb(s.advanceRemainingAmount)}` },
+            { label: t('sales.money.invoiced', 'ออกใบกำกับแล้ว'), value: fb(s.invoicedAmount), sub: '' },
+            { label: t('sales.money.balance', 'ค้างชำระรวม'), value: fb(balance), sub: '' },
+          ]
+          return (
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+              {cards.map(c => (
+                <div key={c.label} className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2">
+                  <p className="text-[10px] text-[var(--fg-4)]">{c.label}</p>
+                  <p className="text-sm font-semibold text-[var(--fg-1)] tabular-nums">{c.value}</p>
+                  {c.sub && <p className="text-[10px] text-[var(--fg-3)] tabular-nums">{c.sub}</p>}
+                </div>
+              ))}
+            </div>
+          )
+        })()}
+
+        {/* ใบรับเงินมัดจำ (ADV) */}
+        {adv && adv.receipts.length > 0 && (
+          <DocSection title={t('sales.advance.listTitle', 'ใบรับเงินมัดจำ')}>
+            <div className="border border-[var(--border)] rounded-xl overflow-hidden divide-y divide-[var(--border)]/50">
+              {adv.receipts.map(r => (
+                <div key={r.id} className="p-3 bg-[var(--surface-2)] flex items-center justify-between gap-2 flex-wrap text-sm">
+                  <div className="min-w-0">
+                    <p className="font-mono font-semibold text-xs text-cyan-400">{r.advance_number}</p>
+                    <p className="text-[11px] text-[var(--fg-3)]">{fmtD(r.receipt_date)} · {t('sales.advance.remaining', 'คงเหลือ')} ฿{(Number(r.remaining_amount) || 0).toLocaleString('th-TH')}</p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-xs font-semibold tabular-nums">฿{(Number(r.total_amount) || 0).toLocaleString('th-TH')}</span>
+                    <span className="text-[10px] px-2 py-0.5 rounded border border-[var(--border)] text-[var(--fg-2)]">{r.status}</span>
+                    {r.status !== 'CANCELLED' && (<>
+                      <button type="button" onClick={() => printAdv(r, 'a4')} className={btnSecondary} title={t('sales.actions.printA4')}><Printer className="w-3.5 h-3.5" /><span>A4</span></button>
+                      <button type="button" onClick={() => printAdv(r, 'thermal')} className={btnSecondary} title="80mm"><Printer className="w-3.5 h-3.5" /><span>80mm</span></button>
+                      {canEditUp && Number(r.applied_amount) === 0 && Number(r.credited_amount) === 0 && (
+                        <button type="button" onClick={() => voidAdv(r)} disabled={voidingAdv === r.id} className={btnDanger}>{t('sales.common.cancel')}</button>
+                      )}
+                    </>)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </DocSection>
+        )}
+
+        {/* ใบส่งของ (DO) — หลายใบต่อ SO */}
+        {activeDOs.length > 0 && (
+          <DocSection title={t('sales.do.listTitle', 'ใบส่งของ')}>
+            <div className="border border-[var(--border)] rounded-xl overflow-hidden divide-y divide-[var(--border)]/50">
+              {activeDOs.map(d => (
+                <div key={d.id} className="p-3 bg-[var(--surface-2)] flex items-center justify-between gap-2 text-sm">
+                  <div className="min-w-0">
+                    <p className="font-mono font-semibold text-xs text-blue-400">{d.do_number}</p>
+                    <p className="text-[11px] text-[var(--fg-3)]">{fmtD(d.delivery_date)}</p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <StatusBadge status={d.status} />
+                    {['DRAFT', 'READY', 'SHIPPED'].includes(d.status) && (
+                      <button type="button" onClick={() => setConfirmDOrow(d)} className={btnSecondary}>{t('sales.do.confirmShip', 'ยืนยันส่งของ')}</button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </DocSection>
+        )}
 
         {loading ? (
           <div className="text-center py-8">
@@ -4244,6 +4424,48 @@ function SODetailModal({ salesOrder, onClose, onRefresh, onCreateInvoice, compan
             onRefresh()
           }}
         />
+      )}
+      {showAdvance && detail && adv && (
+        <AdvancePaymentModal salesOrder={detail} summary={adv.summary} api={salesService}
+          onClose={() => setShowAdvance(false)}
+          onCreated={() => { setShowAdvance(false); reloadAll() }} />
+      )}
+      {showCreateDO && detail && (
+        <CreateOrConfirmDOModal mode="create" salesOrder={detail} api={salesService}
+          onClose={() => setShowCreateDO(false)}
+          onCompleted={() => { setShowCreateDO(false); reloadAll() }} />
+      )}
+      {confirmDOrow && (
+        <ConfirmDOLoader deliveryOrder={confirmDOrow} onClose={() => setConfirmDOrow(null)}
+          onDone={() => { setConfirmDOrow(null); reloadAll() }} />
+      )}
+      {showDraftInv && (
+        <DraftInvoicePreviewModal salesOrderId={salesOrder.id} api={salesService} onClose={() => setShowDraftInv(false)} />
+      )}
+      {showEditItems && detail && (
+        <ConfirmedSOEditModal detail={detail} products={editProducts} api={salesService} canEditUp={canEditUp}
+          onClose={() => setShowEditItems(false)}
+          onSaved={(res) => {
+            setShowEditItems(false)
+            if (res?.pending_approval) toast.success(res.message || t('sales.soEdit.pending', 'ส่งคำขอแก้ไขให้ผู้อนุมัติแล้ว'))
+            else toast.success(t('sales.soEdit.saved', 'แก้ไขรายการคำสั่งขายแล้ว'))
+            reloadAll()
+            suggestShortfall(res)
+          }} />
+      )}
+      {showCancel && (
+        <DocModal title={t('sales.cancelSO.title', 'ยกเลิกคำสั่งขาย')} onClose={() => setShowCancel(false)}
+          footer={
+            <div className="flex items-center justify-end gap-2">
+              <button type="button" onClick={() => setShowCancel(false)} className={btnClose}>{t('sales.common.close')}</button>
+              <button type="button" disabled={updating} className={btnDanger}
+                onClick={() => { setShowCancel(false); updateStatus('CANCELLED', { excessAdvanceAction: excess }) }}>
+                {t('sales.cancelSO.confirm', 'ยืนยันยกเลิกคำสั่งขาย')}
+              </button>
+            </div>
+          }>
+          <ExcessAdvanceSettlementFields excessAmount={advRemaining} value={excess} onChange={setExcess} />
+        </DocModal>
       )}
     </>
   )
@@ -5311,7 +5533,7 @@ function CreditNoteDetailModal({ creditNote, onClose, onRefresh, companyName }: 
             fields={[
               {
                 label: t('sales.detail.reference'),
-                value: creditNote.invoice_number ? <span className="font-mono">{creditNote.invoice_number}</span> : '-',
+                value: creditNote.invoice_number ? <span className="font-mono">{creditNote.invoice_number}</span> : creditNote.advance_number ? <span className="font-mono">ADV: {creditNote.advance_number}</span> : '-',
               },
               {
                 label: t('sales.creditNoteDetail.issuedDate'),
@@ -5541,7 +5763,7 @@ function DeliveryOrderDetailModal({ deliveryOrder, onClose, onRefresh, companyNa
 }) {
   const { t } = useTranslation()
   const [detail, setDetail] = useState<any>(null)
-  const [saving, setSaving] = useState(false)
+  const [showConfirm, setShowConfirm] = useState(false)
 
   useEffect(() => {
     api.get(`/sales/delivery-orders/${deliveryOrder.id}`).then(({ data }) => setDetail(data.data || data)).catch(() => {})
@@ -5555,16 +5777,6 @@ function DeliveryOrderDetailModal({ deliveryOrder, onClose, onRefresh, companyNa
       _companyPhone: co.phone || '', _companyLogo: co.logo_base64 || '' }, 'a4')
   }
 
-  // ส่งของแล้ว → ลูกค้ารับของแล้ว (backend อัปเดต delivered_qty ของ SO ที่ตรงนี้ที่เดียว)
-  const handleDeliver = async () => {
-    setSaving(true)
-    try {
-      await api.put(`/sales/delivery-orders/${deliveryOrder.id}/status`, { status: 'DELIVERED' })
-      toast.success(t('sales.toast.statusUpdated'))
-      onRefresh()
-      onClose()
-    } catch (err: any) { toast.error(err?.response?.data?.message || t('sales.toast.statusUpdateFailed')) } finally { setSaving(false) }
-  }
 
   const items: any[] = detail?.items || []
 
@@ -5608,17 +5820,17 @@ function DeliveryOrderDetailModal({ deliveryOrder, onClose, onRefresh, companyNa
         {t('sales.common.close')}
       </button>
       <div className="flex items-center gap-2">
-        {deliveryOrder.status !== 'SHIPPED' && (
+        {!['DRAFT', 'READY', 'SHIPPED'].includes(deliveryOrder.status) && (
           <LockedNote text={t('sales.detail.lockedNote')} />
         )}
         <button type="button" onClick={handlePrint} className={btnSecondary} title={t('sales.actions.printDeliveryA4')} aria-label={t('sales.actions.printDeliveryA4')}>
           <Printer className="w-4 h-4" />
           <span className="hidden sm:inline">{t('sales.actions.printDeliveryA4')}</span>
         </button>
-        {deliveryOrder.status === 'SHIPPED' && (
-          <button type="button" onClick={handleDeliver} disabled={saving} className={btnPrimary}>
-            {saving ? <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" /> : <CheckCircle className="w-4 h-4" />}
-            {t('sales.status.delivered')}
+        {['DRAFT', 'READY', 'SHIPPED'].includes(deliveryOrder.status) && (
+          <button type="button" onClick={() => setShowConfirm(true)} className={btnPrimary}>
+            <CheckCircle className="w-4 h-4" />
+            {t('sales.do.confirmShip', 'ยืนยันส่งของ')}
           </button>
         )}
       </div>
@@ -5626,6 +5838,7 @@ function DeliveryOrderDetailModal({ deliveryOrder, onClose, onRefresh, companyNa
   )
 
   return (
+    <>
     <DocModal
       title={t('sales.detail.title', { doc: t('sales.docType.deliveryOrder') })}
       onClose={onClose}
@@ -5680,7 +5893,33 @@ function DeliveryOrderDetailModal({ deliveryOrder, onClose, onRefresh, companyNa
         </DocSection>
       )}
     </DocModal>
+    {showConfirm && (
+      <ConfirmDOLoader deliveryOrder={deliveryOrder} onClose={() => setShowConfirm(false)}
+        onDone={() => { setShowConfirm(false); onRefresh(); onClose() }} />
+    )}
+    </>
   )
+}
+
+/** โหลดใบส่งของ (พร้อมรายการ) + คำสั่งขายต้นทาง แล้วเปิดโมดัล "ยืนยันส่งของ" — ใช้ทั้งแถว DO, หน้า DO และหน้า SO */
+function ConfirmDOLoader({ deliveryOrder, onClose, onDone }: { deliveryOrder: DeliveryOrder; onClose: () => void; onDone: () => void }) {
+  const { t } = useTranslation()
+  const [data, setData] = useState<{ so: any; dOrder: any } | null>(null)
+  useEffect(() => {
+    (async () => {
+      try {
+        const { data: d } = await api.get(`/sales/delivery-orders/${deliveryOrder.id}`)
+        const dOrder = d.data || d
+        const soId = dOrder.sales_order_id || (deliveryOrder as any).sales_order_id
+        const so = await salesService.getSalesOrder(soId)
+        setData({ so: so.data, dOrder })
+      } catch { toast.error(t('sales.error.loadFailed')); onClose() }
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deliveryOrder.id])
+  if (!data) return null
+  return <CreateOrConfirmDOModal mode="confirm" salesOrder={data.so} deliveryOrder={data.dOrder} api={salesService}
+    onClose={onClose} onCompleted={onDone} />
 }
 
 export default Sales

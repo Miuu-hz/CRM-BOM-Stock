@@ -408,11 +408,14 @@ export function cancelOffset(tenantId: string, actor: unknown, id: string, reaso
       const inv = invoices.get(l.invoice_id)!
       const amt = r2(l.amount)
       const newPaid = Math.max(0, r2((Number(inv.paid_amount) || 0) - amt))
-      const newBalance = Math.min(Number(inv.total_amount), r2((Number(inv.balance_amount) || 0) + amt))
+      // มัดจำที่ตัดเข้าใบนี้แล้วไม่ใช่เงินที่ต้องคืนยอด — เพดานยอดค้างคือ total − มัดจำที่ตัด (ไม่ใช่ total)
+      const adv = Number(inv.advance_applied_amount) || 0
+      const newBalance = Math.min(r2(Number(inv.total_amount) - adv), r2((Number(inv.balance_amount) || 0) + amt))
       // Restored invoice: balance>=total (or newPaid<=0) -> UNPAID with open status convention ('ISSUED'), else PARTIAL
-      const isUnpaid = newBalance >= Number(inv.total_amount) - 0.005 || newPaid <= 0.005
-      const paymentStatus = isUnpaid ? 'UNPAID' : 'PARTIAL'
-      const newStatus = isUnpaid ? 'ISSUED' : 'PARTIAL'
+      // ใบที่ถูกตัดมัดจำแล้วถือว่าชำระบางส่วนเสมอ ไม่ใช่ UNPAID
+      const isUnpaid = adv <= 0.005 && (newBalance >= Number(inv.total_amount) - 0.005 || newPaid <= 0.005)
+      const paymentStatus = newBalance <= 0 ? 'PAID' : isUnpaid ? 'UNPAID' : 'PARTIAL'
+      const newStatus = newBalance <= 0 ? 'PAID' : isUnpaid ? 'ISSUED' : 'PARTIAL'
 
       db.prepare(`
         UPDATE invoices SET paid_amount = ?, balance_amount = ?, payment_status = ?, status = ?, updated_at = ?

@@ -66,14 +66,21 @@ const inList = (n: number) => Array(n).fill('?').join(',')
 /** เอกสารที่เปิดดูได้ทั้งจากสมุดรายวันและจากแถบสายเอกสาร */
 const KINDS = new Set([
   'PURCHASE_REQUEST', 'PURCHASE_ORDER', 'GOODS_RECEIPT', 'PURCHASE_INVOICE', 'SUPPLIER_PAYMENT',
-  'SALES_ORDER', 'INVOICE', 'PAYMENT', 'CREDIT_NOTE', 'POS_SALE', 'POS_CANCEL', 'STOCK_ADJUST',
+  'SALES_ORDER', 'INVOICE', 'PAYMENT', 'CREDIT_NOTE', 'POS_SALE', 'POS_CANCEL', 'STOCK_ADJUST', 'ADVANCE_RECEIPT',
 ])
+
+/** reference_type ของสมุดรายวันที่เกิดใหม่ (มัดจำ/ยกเลิก/ตัดต้นทุนตอนส่งของ) → ชนิดเอกสารต้นทางที่เปิดดูได้
+ *  refId ของแต่ละตัวชี้ใบเดียวกับชนิดปลายทางอยู่แล้ว (INVOICE_CANCEL/ADVANCE_APPLY* = invoices.id, SO_COGS* = sales_orders.id) */
+const JOURNAL_REF_ALIAS: Record<string, string> = {
+  INVOICE_CANCEL: 'INVOICE', ADVANCE_APPLY: 'INVOICE', ADVANCE_APPLY_REV: 'INVOICE',
+  SO_COGS: 'SALES_ORDER', SO_COGS_CANCEL: 'SALES_ORDER', ADVANCE_RECEIPT_VOID: 'ADVANCE_RECEIPT',
+}
 
 /** ตารางของแต่ละชนิด — ใช้ดึงวันที่สร้าง/สถานะแบบเดียวกันทุกใบ */
 const TABLE_OF: Record<string, string> = {
   PURCHASE_REQUEST: 'purchase_requests', PURCHASE_ORDER: 'purchase_orders', GOODS_RECEIPT: 'goods_receipts',
   PURCHASE_INVOICE: 'purchase_invoices', SUPPLIER_PAYMENT: 'supplier_payments', SALES_ORDER: 'sales_orders',
-  INVOICE: 'invoices', PAYMENT: 'receipts', CREDIT_NOTE: 'credit_notes',
+  INVOICE: 'invoices', PAYMENT: 'receipts', CREDIT_NOTE: 'credit_notes', ADVANCE_RECEIPT: 'advance_receipts',
   POS_SALE: 'pos_running_bills', POS_CANCEL: 'pos_running_bills',
 }
 
@@ -162,7 +169,13 @@ function salesChain(tenantId: string, kind: string, refId: string): ChainNode[] 
   }
   if (kind === 'INVOICE') addInv(refId)
   if (kind === 'PAYMENT') addInv(one('SELECT invoice_id FROM receipts WHERE id = ? AND tenant_id = ?', refId, tenantId)?.invoice_id)
-  if (kind === 'CREDIT_NOTE') addInv(one('SELECT invoice_id FROM credit_notes WHERE id = ? AND tenant_id = ?', refId, tenantId)?.invoice_id)
+  if (kind === 'CREDIT_NOTE') {
+    const cn = one('SELECT invoice_id, sales_order_id, advance_receipt_id FROM credit_notes WHERE id = ? AND tenant_id = ?', refId, tenantId)
+    addInv(cn?.invoice_id)
+    // ใบลดหนี้ของมัดจำไม่มี invoice_id — ไต่จากใบมัดจำ/SO แทน
+    soId = soId || cn?.sales_order_id || (cn?.advance_receipt_id ? one('SELECT sales_order_id FROM advance_receipts WHERE id = ? AND tenant_id = ?', cn.advance_receipt_id, tenantId)?.sales_order_id : null) || null
+  }
+  if (kind === 'ADVANCE_RECEIPT') soId = one('SELECT sales_order_id FROM advance_receipts WHERE id = ? AND tenant_id = ?', refId, tenantId)?.sales_order_id || null
   if (soId) many('SELECT id FROM invoices WHERE tenant_id = ? AND sales_order_id = ?', tenantId, soId).forEach(r => invIds.add(r.id))
   if (posId) many('SELECT id FROM invoices WHERE tenant_id = ? AND pos_bill_id = ?', tenantId, posId).forEach(r => invIds.add(r.id))
 
@@ -172,6 +185,12 @@ function salesChain(tenantId: string, kind: string, refId: string): ChainNode[] 
 
   if (soId) push('SALES_ORDER', many('SELECT * FROM sales_orders WHERE id = ? AND tenant_id = ?', soId, tenantId), 'so_number', 'order_date')
   if (posId) push(kind === 'POS_CANCEL' ? 'POS_CANCEL' : 'POS_SALE', many('SELECT * FROM pos_running_bills WHERE id = ? AND tenant_id = ?', posId, tenantId), 'bill_number', 'closed_at')
+  // มัดจำของ SO (ถ้ามี) และใบลดหนี้ของมัดจำเหล่านั้น
+  const advIds = soId ? many('SELECT id FROM advance_receipts WHERE tenant_id = ? AND sales_order_id = ?', tenantId, soId).map(r => r.id) : []
+  if (advIds.length) {
+    push('ADVANCE_RECEIPT', many(`SELECT * FROM advance_receipts WHERE tenant_id = ? AND id IN (${inList(advIds.length)}) ORDER BY created_at`, tenantId, ...advIds), 'advance_number', 'receipt_date')
+    push('CREDIT_NOTE', many(`SELECT * FROM credit_notes WHERE tenant_id = ? AND advance_receipt_id IN (${inList(advIds.length)}) ORDER BY created_at`, tenantId, ...advIds), 'cn_number', 'credit_date')
+  }
   if (invIds.size) {
     const list = [...invIds]
     push('INVOICE', many(`SELECT * FROM invoices WHERE tenant_id = ? AND id IN (${inList(list.length)}) ORDER BY created_at`, tenantId, ...list), 'invoice_number', 'invoice_date')
@@ -183,7 +202,7 @@ function salesChain(tenantId: string, kind: string, refId: string): ChainNode[] 
 }
 
 const PURCHASE_KINDS = new Set(['PURCHASE_REQUEST', 'PURCHASE_ORDER', 'GOODS_RECEIPT', 'PURCHASE_INVOICE', 'SUPPLIER_PAYMENT'])
-const SALES_KINDS = new Set(['SALES_ORDER', 'INVOICE', 'PAYMENT', 'CREDIT_NOTE', 'POS_SALE', 'POS_CANCEL'])
+const SALES_KINDS = new Set(['SALES_ORDER', 'INVOICE', 'PAYMENT', 'CREDIT_NOTE', 'POS_SALE', 'POS_CANCEL', 'ADVANCE_RECEIPT'])
 
 /** รายการสินค้าจาก PO — ใช้เป็นค่าสำรองเมื่อใบแจ้งหนี้ซื้อไม่มีรายการของตัวเอง */
 function poItems(tenantId: string, poIdList: string[]) {
@@ -195,7 +214,8 @@ function poItems(tenantId: string, poIdList: string[]) {
     .map(r => ({ name: r.name, quantity: r.quantity, unit: r.unit, unitPrice: r.unit_price, total: r.total_price }))
 }
 
-export function buildSourceDoc(tenantId: string, kind: string, refId: string): SourceDoc | null {
+export function buildSourceDoc(tenantId: string, rawKind: string, refId: string): SourceDoc | null {
+  const kind = JOURNAL_REF_ALIAS[rawKind] ?? rawKind
   if (!KINDS.has(kind) || !refId) return null
   const out = empty(kind, refId)
 
@@ -244,9 +264,10 @@ export function buildSourceDoc(tenantId: string, kind: string, refId: string): S
     out.route = '/sales'
 
   } else if (kind === 'CREDIT_NOTE') {
-    const cn = one(`SELECT cn.*, c.name AS customer_name, i.invoice_number FROM credit_notes cn
+    const cn = one(`SELECT cn.*, c.name AS customer_name, i.invoice_number, ar.advance_number FROM credit_notes cn
                     LEFT JOIN customers c ON c.id = cn.customer_id AND c.tenant_id = cn.tenant_id
                     LEFT JOIN invoices i ON i.id = cn.invoice_id AND i.tenant_id = cn.tenant_id
+                    LEFT JOIN advance_receipts ar ON ar.id = cn.advance_receipt_id AND ar.tenant_id = cn.tenant_id
                     WHERE cn.id = ? AND cn.tenant_id = ?`, refId, tenantId)
     if (!cn) return null
     out.docNumber = cn.cn_number
@@ -256,13 +277,33 @@ export function buildSourceDoc(tenantId: string, kind: string, refId: string): S
     out.notes = cn.notes || null
     out.amounts = { subtotal: cn.subtotal, tax: cn.tax_amount, total: cn.total_amount }
     out.extra = [
-      { label: 'อ้างอิงใบแจ้งหนี้', value: cn.invoice_number || '-' },
+      cn.advance_number ? { label: 'อ้างอิงใบรับเงินมัดจำ', value: cn.advance_number } : { label: 'อ้างอิงใบแจ้งหนี้', value: cn.invoice_number || '-' },
       { label: 'เหตุผล', value: cn.reason || '-' },
     ]
     out.items = many(`SELECT COALESCE(ii.product_name, 'ไม่ระบุ') AS name, cni.quantity, cni.unit_price, cni.total_price
                       FROM credit_note_items cni LEFT JOIN invoice_items ii ON ii.id = cni.invoice_item_id
                       WHERE cni.credit_note_id = ? AND cni.tenant_id = ?`, refId, tenantId)
       .map(r => ({ name: r.name, quantity: r.quantity, unitPrice: r.unit_price, total: r.total_price }))
+    out.route = '/sales'
+
+  } else if (kind === 'ADVANCE_RECEIPT') {
+    const adv = one(`SELECT ar.*, c.name AS customer_name, so.so_number FROM advance_receipts ar
+                     LEFT JOIN customers c ON c.id = ar.customer_id AND c.tenant_id = ar.tenant_id
+                     LEFT JOIN sales_orders so ON so.id = ar.sales_order_id AND so.tenant_id = ar.tenant_id
+                     WHERE ar.id = ? AND ar.tenant_id = ?`, refId, tenantId)
+    if (!adv) return null
+    out.docNumber = adv.advance_number
+    out.docDate = adv.receipt_date
+    out.partyLabel = 'ลูกค้า'
+    out.party = adv.customer_name
+    out.notes = adv.notes || null
+    out.amounts = { subtotal: adv.subtotal_amount, tax: adv.tax_amount, total: adv.total_amount, paid: adv.applied_amount, balance: adv.remaining_amount }
+    out.vatInclusive = !!adv.vat_inclusive
+    out.extra = [
+      { label: 'คำสั่งขาย', value: adv.so_number || '-' },
+      { label: 'ช่องทาง', value: adv.payment_method || '-' },
+      { label: 'อ้างอิง', value: adv.payment_reference || '-' },
+    ]
     out.route = '/sales'
 
   } else if (kind === 'SALES_ORDER') {

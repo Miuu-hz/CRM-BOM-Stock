@@ -7,6 +7,8 @@ import { createTestUser } from '../test/testAuth'
 import salesRouter from '../routes/sales'
 import activityRouter from '../routes/activity.routes'
 import { createInvoiceFromSO, SalesBillingError } from './salesBilling.service'
+import { confirmDeliveryOrder } from './deliveryBilling.service'
+import { createDeliveryOrderForSO } from '../routes/sales/shared'
 import { collectionItems, getCollections } from './collections.service'
 import { lineBotService } from './line-bot.service'
 import { registerSalesTools } from '../mcp/tools/sales'
@@ -17,6 +19,11 @@ const app = express()
 app.use(express.json())
 app.use('/api/sales', salesRouter)
 app.use('/api/activities', activityRouter)
+
+// Sales Phase 2: ใบแจ้งหนี้ของ SO ใหม่ออกตอนยืนยันใบส่งของ · createInvoiceFromSO/POST /invoices ใช้ได้เฉพาะ SO เก่า (legacy_stock_deducted)
+const invoiceViaDO = (tenantId: string, soId: string, userId: string) =>
+  confirmDeliveryOrder(tenantId, createDeliveryOrderForSO(tenantId, soId, { createdBy: userId })!.id, userId).invoice
+const markLegacy = (soId: string) => db.prepare('UPDATE sales_orders SET legacy_stock_deducted = 1 WHERE id = ?').run(soId)
 
 const tenants: string[] = []
 
@@ -101,9 +108,17 @@ describe('Due dates: inheritance, PUT keep/clear/invalid, no number burned', () 
       .send({ status: 'CONFIRMED' })
     expect(confRes.status).toBe(200)
 
-    // 3. ออก INV ผ่าน REST โดยไม่ส่ง dueDate -> สืบทอดจาก SO
+    // 3. ออก INV (ตอนยืนยันใบส่งของ) โดยไม่ส่ง dueDate -> สืบทอดจาก SO
+    expect(invoiceViaDO(s.tenantId, soRes.body.data.id, s.userId).due_date).toBe('2026-07-15')
+    // POST /invoices จาก SO ใหม่ = 409 INVOICE_ISSUED_ON_DELIVERY · SO เก่ายังออกมือผ่าน REST ได้ และสืบทอดเช่นเดียวกัน
+    const soOld = await s.auth(request(app).post('/api/sales/sales-orders')).send({
+      customerId, dueDate: '2026-07-15', taxRate: 0, items: [item],
+    })
+    await s.auth(request(app).put(`/api/sales/sales-orders/${soOld.body.data.id}/status`)).send({ status: 'CONFIRMED' })
+    expect((await s.auth(request(app).post('/api/sales/invoices')).send({ salesOrderId: soOld.body.data.id })).status).toBe(409)
+    markLegacy(soOld.body.data.id)
     const invRes = await s.auth(request(app).post('/api/sales/invoices')).send({
-      salesOrderId: soRes.body.data.id,
+      salesOrderId: soOld.body.data.id,
     })
     expect(invRes.status).toBe(201)
     expect(invRes.body.data.due_date).toBe('2026-07-15')
@@ -115,13 +130,14 @@ describe('Due dates: inheritance, PUT keep/clear/invalid, no number burned', () 
     expect(so2Res.status).toBe(201)
     await s.auth(request(app).put(`/api/sales/sales-orders/${so2Res.body.data.id}/status`)).send({ status: 'CONFIRMED' })
 
-    const { invoice: invDirect } = createInvoiceFromSO(s.tenantId, { salesOrderId: so2Res.body.data.id })
+    const invDirect = invoiceViaDO(s.tenantId, so2Res.body.data.id, s.userId)
     expect(invDirect.due_date).toBe('2026-08-10')
 
     const so3Res = await s.auth(request(app).post('/api/sales/sales-orders')).send({
       customerId, dueDate: '2026-08-10', taxRate: 0, items: [item],
     })
     await s.auth(request(app).put(`/api/sales/sales-orders/${so3Res.body.data.id}/status`)).send({ status: 'CONFIRMED' })
+    markLegacy(so3Res.body.data.id)
     const { invoice: invOverride } = createInvoiceFromSO(s.tenantId, { salesOrderId: so3Res.body.data.id, dueDate: '2026-09-01' })
     expect(invOverride.due_date).toBe('2026-09-01')
 
@@ -202,6 +218,7 @@ describe('Due dates: inheritance, PUT keep/clear/invalid, no number burned', () 
 
     // createInvoiceFromSO invalid dueDate -> ไม่เสียเลข INV
     await s.auth(request(app).put(`/api/sales/sales-orders/${so.id}/status`)).send({ status: 'CONFIRMED' })
+    markLegacy(so.id)
     const invSeqBefore = seqLast(s.tenantId, 'INVOICE')
     expect(() => createInvoiceFromSO(s.tenantId, { salesOrderId: so.id, dueDate: '2026-13-01' })).toThrow(SalesBillingError)
     expect(seqLast(s.tenantId, 'INVOICE')).toBe(invSeqBefore)

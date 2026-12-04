@@ -127,7 +127,8 @@ describe('ใบลดหนี้คืนตามตัวคูณที่�
 
   it('ของออกผ่านใบส่งของ (ส่ง 1 จาก 2 แพ็ค) → แก้ตัวคูณ → CN คืนเท่าที่ออกจริง 15 ไม่ใช่ 12 หรือ 7.5', async () => {
     const s = setup()
-    const so = soWith(s, [{ name: 'น้ำดื่มสิงห์', qty: 2, unit: 'pack' }], 'DRAFT')
+    // Sales Phase 2: ยืนยันใบส่งของได้เฉพาะ SO ที่ยืนยันแล้ว (เดิมส่งบน SO ร่างได้)
+    const so = soWith(s, [{ name: 'น้ำดื่มสิงห์', qty: 2, unit: 'pack' }])
     const doId = doFor(s.t, so.soId, { [so.lineIds[0]]: 1 })
     expect((await setDoStatus(s.user.token, doId, 'DELIVERED')).status).toBe(200)
     expect(stockQty(s.stockId)).toBe(985)
@@ -142,10 +143,10 @@ describe('ใบลดหนี้คืนตามตัวคูณที่�
   })
 })
 
-describe('ใบส่งของตัดสต็อก (SO ยังไม่ยืนยัน) ลงต้นทุนขาย · สต็อกในงบ = สต็อกจริงทุกขั้น', () => {
+describe('ยืนยันใบส่งของตัดสต็อก + ลงต้นทุนขาย · สต็อกในงบ = สต็อกจริงทุกขั้น (Sales Phase 2)', () => {
   it('ส่ง 2 รอบต้นทุนต่างกัน (5 แล้ว 7) → CN คืน 1 แพ็ค → ยกเลิก SO: กลับต้นทุนพอดี', async () => {
     const s = setup()
-    const so = soWith(s, [{ name: 'น้ำดื่มสิงห์', qty: 2, unit: 'pack' }], 'DRAFT')
+    const so = soWith(s, [{ name: 'น้ำดื่มสิงห์', qty: 2, unit: 'pack' }])
     const gl = (inv: number, label: string) => {
       expect(balanceOf(s.t, ACC.RAW_MATERIAL) + inv, label).toBe(0)
       expect(balanceOf(s.t, ACC.COGS_PRODUCT), label).toBe(inv)
@@ -164,27 +165,21 @@ describe('ใบส่งของตัดสต็อก (SO ยังไม�
     expect(stockQty(s.stockId)).toBe(1000); gl(0, 'ยกเลิก SO')
   })
 
-  it('ส่งของบน SO ร่าง 1 จาก 2 แพ็ค แล้วยืนยัน SO → ตัดแค่ส่วนที่เหลือ ต้นทุนไม่ลงซ้ำ · ส่งต่อหลังยืนยันไม่ตัดซ้ำ', async () => {
+  it('ส่ง 2 ใบ (1 แล้วส่วนที่เหลือ) → ตัดรวม 30 ต้นทุน 150 · กด DELIVERED ซ้ำไม่ตัดซ้ำ', async () => {
+    // Sales Phase 2: เดิมเทสต์นี้คือ "ส่งบน SO ร่างแล้วยืนยัน SO ตัดแค่ส่วนที่เหลือ" — ยืนยัน SO ไม่ตัดสต็อกแล้ว (deductStockForSO เหลือแค่เส้นทาง SO เก่า)
     const s = setup()
-    const so = soWith(s, [{ name: 'น้ำดื่มสิงห์', qty: 2, unit: 'pack' }], 'DRAFT')
+    const so = soWith(s, [{ name: 'น้ำดื่มสิงห์', qty: 2, unit: 'pack' }])
     expect((await setDoStatus(s.user.token, doFor(s.t, so.soId, { [so.lineIds[0]]: 1 }), 'DELIVERED')).status).toBe(200)
     expect(stockQty(s.stockId)).toBe(985)
 
-    deductStockForSO(s.t, so.soId, so.soNumber)
-    expect(stockQty(s.stockId), 'ไม่ตัด 30 ซ้ำ — ตัดแค่ 15 ที่เหลือ').toBe(970)
+    const rest = doFor(s.t, so.soId, { [so.lineIds[0]]: 1 })
+    expect((await setDoStatus(s.user.token, rest, 'DELIVERED')).status).toBe(200)
+    expect(stockQty(s.stockId), 'ใบที่สองตัดอีก 15 รวม 30').toBe(970)
     expect(balanceOf(s.t, ACC.RAW_MATERIAL)).toBe(-150)
     expect(balanceOf(s.t, ACC.COGS_PRODUCT)).toBe(150)
-    deductStockForSO(s.t, so.soId, so.soNumber) // เรียกซ้ำ: ของออกครบแล้ว ไม่ตัด ไม่ลงต้นทุน
+    expect((await setDoStatus(s.user.token, rest, 'DELIVERED')).status, 'กดซ้ำไม่ตัดซ้ำ').toBe(200)
     expect(stockQty(s.stockId)).toBe(970)
-    expect(balanceOf(s.t, ACC.RAW_MATERIAL)).toBe(-150)
-
-    expect((await setDoStatus(s.user.token, doFor(s.t, so.soId, { [so.lineIds[0]]: 1 }), 'DELIVERED')).status).toBe(200)
-    expect(stockQty(s.stockId), 'SO ตัดแล้ว DO ไม่ตัด').toBe(970)
-
-    restoreStockForSO(s.t, so.soId, so.soNumber)
-    expect(stockQty(s.stockId)).toBe(1000)
-    expect(balanceOf(s.t, ACC.RAW_MATERIAL)).toBe(0)
-    expect(balanceOf(s.t, ACC.COGS_PRODUCT)).toBe(0)
+    expect(db.prepare("SELECT COUNT(*) c FROM stock_movements WHERE tenant_id = ? AND type = 'OUT'").get(s.t)).toEqual({ c: 2 })
   })
 })
 
@@ -230,6 +225,8 @@ describe('ยกเลิก SO เอกสารเก่า (ไม่มี 
   it('ขาย 10 @100 → (movement OUT หาย) → CN คืน 4 → ยกเลิก: คืน 6 · กลับต้นทุน 600 ไม่ใช่ 1000', async () => {
     const s = setup({ unit: 'pcs', cost: 100, qty: 100 })
     const so = soWith(s, [{ name: 'น้ำดื่ม', qty: 10, unit: 'pcs' }])
+    // Sales Phase 2: เอกสารยุคก่อนมี movement = SO เก่า (legacy_stock_deducted) — SO ใหม่ที่ไม่มี OUT ไม่มีของให้คืน
+    db.prepare('UPDATE sales_orders SET legacy_stock_deducted = 1 WHERE id = ?').run(so.soId)
     deductStockForSO(s.t, so.soId, so.soNumber)
     db.prepare(`DELETE FROM stock_movements WHERE tenant_id = ? AND reference = ?`).run(s.t, 'SO: ' + so.soNumber) // เอกสารยุคก่อนมี movement
     await returnViaCreditNote(s, so.soId, [{ lineId: so.lineIds[0], qty: 4 }])
@@ -245,24 +242,28 @@ describe('ยกเลิก SO เอกสารเก่า (ไม่มี 
 })
 
 describe('ใบส่งของที่ส่งแล้ว/ยกเลิกแล้ว ย้อนสถานะไม่ได้', () => {
-  it('DELIVERED → CANCELLED/DRAFT = 409 สต็อกไม่ขยับ · กด DELIVERED ซ้ำไม่ตัดซ้ำ · ใบยกเลิกแล้วปลุกไม่ได้', async () => {
+  it('DELIVERED → DRAFT = 409 · กด DELIVERED ซ้ำไม่ตัดซ้ำ · ยกเลิก DELIVERED ผ่านประตู sales_cancel (ADMIN ตรง) คืนสต็อก · ใบยกเลิกแล้วปลุกไม่ได้', async () => {
     const s = setup()
-    const so = soWith(s, [{ name: 'น้ำดื่มสิงห์', qty: 1, unit: 'pack' }], 'DRAFT')
+    const so = soWith(s, [{ name: 'น้ำดื่มสิงห์', qty: 1, unit: 'pack' }])
     const doId = doFor(s.t, so.soId)
     expect((await setDoStatus(s.user.token, doId, 'DELIVERED')).status).toBe(200)
     expect(stockQty(s.stockId)).toBe(985)
 
-    const cancel = await setDoStatus(s.user.token, doId, 'CANCELLED')
-    expect(cancel.status).toBe(409)
-    expect(cancel.body.message).toContain('ใบลดหนี้')
     expect((await setDoStatus(s.user.token, doId, 'DRAFT')).status).toBe(409)
     expect((await setDoStatus(s.user.token, doId, 'DELIVERED')).status).toBe(200)
     expect(stockQty(s.stockId), 'ไม่ตัดซ้ำ').toBe(985)
     expect((db.prepare('SELECT delivered_qty FROM sales_order_items WHERE id = ?').get(so.lineIds[0]) as any).delivered_qty).toBe(1)
 
+    // Sales Phase 2: เดิม DELIVERED → CANCELLED = 409 ต้องออกใบลดหนี้ — ตอนนี้ยกเลิกได้ (กลับสต็อก/ต้นทุน/ใบแจ้งหนี้ของ DO)
+    const cancel = await setDoStatus(s.user.token, doId, 'CANCELLED')
+    expect(cancel.status, JSON.stringify(cancel.body)).toBe(200)
+    expect(stockQty(s.stockId)).toBe(1000)
+    expect((db.prepare('SELECT delivered_qty FROM sales_order_items WHERE id = ?').get(so.lineIds[0]) as any).delivered_qty).toBe(0)
+
+    expect((await setDoStatus(s.user.token, doId, 'DELIVERED')).status, 'ใบยกเลิกแล้วปลุกไม่ได้').toBe(409)
     const doId2 = doFor(s.t, so.soId)
     expect((await setDoStatus(s.user.token, doId2, 'CANCELLED')).status).toBe(200)
     expect((await setDoStatus(s.user.token, doId2, 'DELIVERED')).status).toBe(409)
-    expect(stockQty(s.stockId)).toBe(985)
+    expect(stockQty(s.stockId)).toBe(1000)
   })
 })

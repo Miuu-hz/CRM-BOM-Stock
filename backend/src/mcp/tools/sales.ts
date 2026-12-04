@@ -6,6 +6,7 @@ import { normalizeUnit, convertQuantityBidirectional } from '../../services/unit
 import { ok, matchStockItem as matchStock, bindingRow, StockMatch } from './shared'
 import { findNonSellableLine, notSellableMessage, findUnconvertibleLine, unconvertibleUnitMessage } from '../../routes/sales/shared'
 import { formatDocumentNumber, parseDueDate, DueDateError } from '../../utils/id'
+import { listSalesOrdersForMcp } from '../../services/stockReservation.service'
 import { calcDocTotals } from '../../utils/vat'
 import { tenantVatInclusive } from '../../utils/vatSettings'
 import { isVatRegistered, rememberContactVatMode } from '../../services/accounting.service'
@@ -217,7 +218,7 @@ export function registerSalesTools(server: IMcpServer, tenantId: string): void {
     'get_sales_orders',
     `ดูรายการใบสั่งขาย (SO) / List sales orders with status filter.
 ใช้เมื่อถามว่า "มีออเดอร์ขายอะไรบ้าง" "SO ไหนยังไม่ส่งของ" หรือหาเลข SO ก่อนแก้ไข/ยืนยัน
-status: DRAFT=ร่าง, CONFIRMED=ยืนยันแล้ว(ตัดสต็อกแล้ว), PROCESSING/READY/PARTIAL/DELIVERED/COMPLETED, CANCELLED=ยกเลิก`,
+status: DRAFT=ร่าง, CONFIRMED=ยืนยันแล้ว(จองสต็อก — ตัดสต็อกจริงตอนยืนยันใบส่งของ), PROCESSING/READY/PARTIAL/DELIVERED/COMPLETED, CANCELLED=ยกเลิก`,
     {
       status: z.enum(['DRAFT', 'CONFIRMED', 'PROCESSING', 'READY', 'PARTIAL', 'DELIVERED', 'COMPLETED', 'CANCELLED']).optional()
         .describe('กรองตามสถานะ ถ้าไม่ระบุแสดงทั้งหมด'),
@@ -225,19 +226,7 @@ status: DRAFT=ร่าง, CONFIRMED=ยืนยันแล้ว(ตัด�
     },
     async (args) => {
       const { status, limit = 20 } = args
-      const where = status ? 'AND so.status = ?' : ''
-      const params: any[] = status ? [tenantId, status, limit] : [tenantId, limit]
-
-      const rows = db.prepare(`
-        SELECT so.id, so.so_number, so.status, so.payment_status, so.order_date, so.delivery_date,
-               so.total_amount, so.notes, c.name as customer_name,
-               (SELECT COUNT(*) FROM sales_order_items WHERE sales_order_id = so.id) as item_count
-        FROM sales_orders so
-        LEFT JOIN customers c ON so.customer_id = c.id
-        WHERE so.tenant_id = ? ${where}
-        ORDER BY so.created_at DESC
-        LIMIT ?
-      `).all(...params)
+      const rows = listSalesOrdersForMcp(tenantId, { status, limit })
 
       return ok({ count: (rows as any[]).length, items: rows })
     }

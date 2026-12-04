@@ -19,6 +19,7 @@ import invoicesRouter from './invoices'
 import receiptsRouter from './receipts'
 import creditNotesRouter from './creditNotes'
 import templatesRouter from './templates'
+import advanceReceiptsRouter from './advanceReceipts'
 
 // Kept as-is sibling routers
 import backordersRouter from './backorders.routes'
@@ -34,6 +35,7 @@ const router = Router()
 router.use(authenticate)
 
 router.use('/quotations', quotationsRouter)
+router.use('/', advanceReceiptsRouter) // ก่อน /sales-orders กัน param ของ sub-router บัง /sales-orders/:id/advance-receipts
 router.use('/sales-orders', salesOrdersRouter)
 router.use('/delivery-orders', deliveryOrdersRouter)
 router.use('/backorders', backordersRouter)

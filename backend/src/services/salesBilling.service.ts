@@ -3,6 +3,7 @@ import { generateId, formatDocumentNumber, thaiDateStr, parseDueDate, DueDateErr
 import { closedPeriodLabel } from '../routes/journal.routes'
 import { createSalesJournal, STOCK_DEDUCTED_STATUSES } from '../routes/sales/shared'
 import { rememberContactVatMode } from './accounting.service'
+import { applyRemainingAdvancesToInvoice, recomputeSalesOrderPaymentStatus } from './advancePayment.service'
 
 /**
  * ตรรกะ "ออกใบแจ้งหนี้จาก SO" และ "รับชำระเงิน" ยกออกมาจาก routes/sales/invoices.ts และ
@@ -23,6 +24,7 @@ export class SalesBillingError extends Error {
       | 'SO_NOT_FOUND'
       | 'SO_NOT_INVOICEABLE'
       | 'DUPLICATE_INVOICE'
+      | 'INVOICE_ISSUED_ON_DELIVERY'
       | 'CURRENCY_NOT_FOUND'
       | 'INVALID_EXCHANGE_RATE'
       | 'INVOICE_NOT_FOUND'
@@ -66,7 +68,10 @@ export function findActiveInvoiceForPosBill(tenantId: string, posBillId: string)
   ).get(tenantId, posBillId)
 }
 
-/** ออกใบแจ้งหนี้จากคำสั่งขาย (ทั้งใบ — ยังไม่มี partial-billing ต่องวดส่งของในระบบนี้) */
+/**
+ * ออกใบแจ้งหนี้จากคำสั่งขาย (ทั้งใบ) — ใช้ได้เฉพาะ SO เก่าก่อน Sales Phase 2 (legacy_stock_deducted = 1)
+ * SO ใหม่ออกใบแจ้งหนี้อัตโนมัติตอนยืนยันใบส่งของ (services/deliveryBilling.service.ts) → ที่นี่ 409 INVOICE_ISSUED_ON_DELIVERY
+ */
 export function createInvoiceFromSO(tenantId: string, payload: CreateInvoicePayload) {
   const { salesOrderId, dueDate, notes, currencyCode, exchangeRate, foreignAmount } = payload
   if (!salesOrderId) throw new SalesBillingError('SO_NOT_FOUND', 'Sales order is required')
@@ -120,6 +125,11 @@ export function createInvoiceFromSO(tenantId: string, payload: CreateInvoicePayl
       `คำสั่งขาย ${salesOrder.so_number} สถานะ ${salesOrder.status} ออกใบแจ้งหนี้ไม่ได้ — ต้องยืนยันคำสั่งขายก่อน`)
   }
 
+  if (salesOrder.legacy_stock_deducted !== 1) {
+    throw new SalesBillingError('INVOICE_ISSUED_ON_DELIVERY',
+      `คำสั่งขาย ${salesOrder.so_number} ออกใบแจ้งหนี้ตอนยืนยันใบส่งของ — กรุณาออกและยืนยันใบส่งของ (DO) แทนการสร้างใบแจ้งหนี้เอง`)
+  }
+
   const id = generateId()
   let invoiceNumber = ''
   const now = new Date().toISOString()
@@ -132,13 +142,13 @@ export function createInvoiceFromSO(tenantId: string, payload: CreateInvoicePayl
     invoiceNumber = formatDocumentNumber('INV', tenantId, 'INVOICE', new Date().getFullYear(), 5)
     db.prepare(`
       INSERT INTO invoices (id, tenant_id, invoice_number, sales_order_id, customer_id, invoice_date, due_date,
-        subtotal, discount_amount, extra_charge_amount, extra_charge_label, tax_rate, tax_amount, total_amount, vat_inclusive, balance_amount, status, payment_status, notes, created_at, updated_at,
+        subtotal, discount_amount, extra_charge_amount, extra_charge_label, tax_rate, tax_amount, gross_tax_amount, total_amount, vat_inclusive, balance_amount, status, payment_status, notes, created_at, updated_at,
         currency_code, exchange_rate, foreign_amount)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', 'UNPAID', ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', 'UNPAID', ?, ?, ?, ?, ?, ?)
     `).run(id, tenantId, invoiceNumber, salesOrderId, salesOrder.customer_id, now, finalDueDate,
       salesOrder.subtotal, salesOrder.discount_amount,
       salesOrder.extra_charge_amount || 0, salesOrder.extra_charge_label || null,
-      salesOrder.tax_rate, salesOrder.tax_amount,
+      salesOrder.tax_rate, salesOrder.tax_amount, salesOrder.tax_amount,
       // ใบแจ้งหนี้เป็นเอกสารต่อจากใบสั่งขาย ยอดคัดลอกมาทั้งชุด ธงโหมด VAT จึงต้องตามมาด้วย
       salesOrder.total_amount, salesOrder.vat_inclusive ?? 0, salesOrder.total_amount, notes || '', now, now,
       currency_code, exchange_rate, foreign_amount)
@@ -151,6 +161,7 @@ export function createInvoiceFromSO(tenantId: string, payload: CreateInvoicePayl
       insertItem.run(generateId(), tenantId, id, item.id,
         item.stock_item_id || null, null, item.product_name || null,
         item.quantity, item.unit_price, item.total_price)
+      db.prepare('UPDATE sales_order_items SET invoiced_qty = invoiced_qty + ? WHERE id = ? AND tenant_id = ?').run(item.quantity, item.id, tenantId)
     }
     // ค่าขนส่ง/ค่าบริการอื่นต้องมีบรรทัดของตัวเองบนใบกำกับ ไม่งั้นผลรวมรายการไม่เท่าหัวใบ
     // (ม.79 ค่าขนส่งที่ผู้ขายเรียกเก็บอยู่ในฐานภาษี ต้องแสดงให้ลูกค้าเห็น)
@@ -160,13 +171,22 @@ export function createInvoiceFromSO(tenantId: string, payload: CreateInvoicePayl
         1, salesOrder.extra_charge_amount, salesOrder.extra_charge_amount)
     }
 
-    if ((salesOrder.tax_amount || 0) > 0) {
+    // SO เก่าที่รับมัดจำไว้หลัง deploy → ตัดมัดจำเข้าใบนี้ด้วย (VAT เก็บเฉพาะส่วนที่ยังไม่เคยเสียตอนรับมัดจำ) · ไม่มีมัดจำ = ยอดเท่าเดิมทุกบาท
+    const grossGoods = Math.round((salesOrder.total_amount - (salesOrder.tax_amount || 0)) * 100) / 100
+    const adv = applyRemainingAdvancesToInvoice(tenantId, {
+      salesOrderId, invoiceId: id, invoiceNumber, invoiceDate: now.substring(0, 10),
+      grossGoodsExVat: grossGoods, grossVat: salesOrder.tax_amount || 0, grossTotal: salesOrder.total_amount, userId: 'system',
+    })
+    const advanced = adv.appliedTotal > 0.005
+
+    if (adv.netInvoiceVat > 0) {
       db.prepare(`
         INSERT INTO vat_entries (id, tenant_id, document_type, document_id, document_number, document_date, party_name, party_tax_id, base_amount, vat_rate, vat_amount, total_amount, is_input_vat, is_output_vat, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?)
       `).run(generateId(), tenantId, 'INVOICE', id, invoiceNumber, now.substring(0, 10),
         salesOrder.customer_name || '', salesOrder.customer_tax_id || null,
-        salesOrder.subtotal, salesOrder.tax_rate || 7, salesOrder.tax_amount, salesOrder.total_amount, now)
+        advanced ? adv.unappliedTaxableBase : salesOrder.subtotal, salesOrder.tax_rate || 7, adv.netInvoiceVat,
+        advanced ? Math.round((adv.unappliedTaxableBase + adv.netInvoiceVat) * 100) / 100 : salesOrder.total_amount, now)
     }
 
     // Journal: DR ลูกหนี้การค้า / CR รายได้ขาย + ภาษีขาย (ลงครั้งเดียวตอนออกใบแจ้งหนี้)
@@ -175,8 +195,17 @@ export function createInvoiceFromSO(tenantId: string, payload: CreateInvoicePayl
     // ทั้งที่บัญชีไม่ลง (เคยทำให้เงิน ฿34,026 หายจากงบมาแล้ว)
     createSalesJournal(tenantId, 'INVOICE', id,
       `ขายสินค้า INV ${invoiceNumber}`,
-      salesOrder.total_amount, salesOrder.tax_amount || 0,
+      Math.round((grossGoods + adv.netInvoiceVat) * 100) / 100, adv.netInvoiceVat,
       undefined, invoiceNumber, salesOrder.so_number)
+
+    if (advanced) {
+      const balance = Math.max(0, Math.round((salesOrder.total_amount - adv.appliedTotal) * 100) / 100)
+      db.prepare(`UPDATE invoices SET tax_amount = ?, advance_applied_amount = ?, advance_base_amount = ?, advance_vat_amount = ?,
+        balance_amount = ?, status = ?, payment_status = ? WHERE id = ? AND tenant_id = ?`)
+        .run(adv.netInvoiceVat, adv.appliedTotal, adv.appliedBase, adv.appliedVat, balance,
+          balance <= 0.005 ? 'PAID' : 'DRAFT', balance <= 0.005 ? 'PAID' : 'PARTIAL', id, tenantId)
+      recomputeSalesOrderPaymentStatus(tenantId, salesOrderId)
+    }
   })()
 
   // ใบแจ้งหนี้คัดลอกโหมด VAT มาจาก SO เต็ม ๆ อยู่แล้ว — จำซ้ำอีกครั้งไม่เสียหาย (เผื่อ SO เดิม
@@ -394,8 +423,8 @@ export function recordCustomerPayment(tenantId: string, payload: RecordPaymentPa
       WHERE id = ? AND tenant_id = ?
     `).run(newPaid, newBalance, paymentStatus, invoiceStatus, now, invoiceId, tenantId)
 
-    db.prepare("UPDATE sales_orders SET payment_status = ?, updated_at = ? WHERE id = ? AND tenant_id = ?")
-      .run(paymentStatus, now, invoice.sales_order_id, tenantId)
+    // payment_status ของ SO = มัดจำที่ยังไม่ตัด + ยอดที่ทุกใบแจ้งหนี้ถูกชำระ/ตัดมัดจำแล้ว เทียบยอด SO (เดิมเอาสถานะใบนี้ใบเดียวไปทับ — ผิดเมื่อ SO มีหลายใบ)
+    if (invoice.sales_order_id) recomputeSalesOrderPaymentStatus(tenantId, invoice.sales_order_id)
 
     // Journal: DR เงินสด/ธนาคาร / CR ลูกหนี้การค้า (ลงคนละชุดจากตอนออกใบแจ้งหนี้ ไม่ซ้ำกัน) — อยู่ใน
     // ทรานแซกชันเดียวกับการสร้างใบเสร็จ ด้วยเหตุผลเดียวกับตอนออกใบแจ้งหนี้ข้างบน

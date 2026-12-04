@@ -2,6 +2,7 @@ import { z } from 'zod'
 import db from '../../db/sqlite'
 import { IMcpServer } from '../sdk-compat'
 import { ok, dbAnchoredSearch, tokenWhere, tokenParams } from './shared'
+import { getReservedQtyMap } from '../../services/stockReservation.service'
 import { availableQuantity } from '../../services/stockValue.service'
 
 export function registerSearchTool(server: IMcpServer, tenantId: string): void {
@@ -71,10 +72,14 @@ stock_type: ใช้ร่วมกับ category="stock" เพื่อก�
             return db.prepare(searchStmt(w)).all(tenantId, ...tokenParams(tokens))
           }
         ) as any[]
+        const reserved = getReservedQtyMap(tenantId, stockItems.map((i: any) => i.id))
+        for (const item of stockItems) {
+          item.on_hand_qty = availableQuantity(item, tenantId)
+          item.reserved_qty = reserved.get(item.id) ?? 0
+          item.available_qty = item.on_hand_qty - item.reserved_qty
+        }
         if (lowStock) {
-          stockItems = stockItems
-            .filter((item: any) => availableQuantity(item, tenantId) <= item.min_stock)
-            .slice(0, 20)
+          stockItems = stockItems.filter((item: any) => item.available_qty <= item.min_stock).slice(0, 20)
         }
         if (stockItems.length > 0 || cat === 'stock') {
           results.stock = { count: stockItems.length, items: stockItems }

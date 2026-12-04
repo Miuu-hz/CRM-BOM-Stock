@@ -170,6 +170,8 @@ describe('PUT /api/sales-orders/:id/financials (แก้ไข VAT/ราคา
   it('ผลกระทบต่อระบบบัญชี: ไม่แตะ SO_COGS เดิม และออกใบแจ้งหนี้ใหม่ได้สมุดรายวันตรงตาม VAT ใหม่ (0% และ Inclusive)', async () => {
     const admin = createTestUser({ role: 'ADMIN' })
     const { soId } = seedCompletedSO(admin.tenantId, { withCogsJournal: true, withCancelledInvoice: true })
+    // Sales Phase 2: SO นี้จำลองเอกสารเก่า (ตัดสต็อก/ลง SO_COGS ตอนยืนยันมาก่อน deploy) — ออกใบแจ้งหนี้มือจาก SO ได้เฉพาะ legacy
+    db.prepare('UPDATE sales_orders SET legacy_stock_deducted = 1 WHERE id = ?').run(soId)
 
     // 1) แก้ไข VAT จาก 7% → 0%
     const editRes = await request(app)

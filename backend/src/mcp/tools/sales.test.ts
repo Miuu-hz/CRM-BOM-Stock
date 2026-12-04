@@ -65,6 +65,16 @@ describe('ขอบเขตของ MCP ฝั่งขาย — ออกไ
     expect(tools['get_sales_orders'], 'อ่านยังได้อยู่').toBeTypeOf('function')
   })
 
+  it('get_sales_orders คืนยอดจอง/มัดจำจาก listSalesOrdersForMcp', async () => {
+    const t = setupTenant()
+    db.prepare("INSERT INTO customers (id, code, name, type, contact_name, email, phone, city, tenant_id) VALUES ('c_t5', 'C-T5', 'ลูกค้า T5', 'COMPANY', '-', '-', '-', '-', ?)").run(t)
+    db.prepare("INSERT INTO sales_orders (id, tenant_id, so_number, customer_id, order_date, status, total_amount, advance_received_amount) VALUES ('so_t5', ?, 'SO-T5', 'c_t5', '2026-12-01', 'CONFIRMED', 100, 40)").run(t)
+    const { server, tools } = fakeServer()
+    registerSalesTools(server, t)
+    const res = parseOk(await tools['get_sales_orders']({ status: 'CONFIRMED' }))
+    expect(res.items[0]).toMatchObject({ so_number: 'SO-T5', advance_received_amount: 40, reserved_qty: 0 })
+  })
+
   it('สร้างใบเสนอราคาได้ พร้อมสร้างลูกค้าใหม่ให้ถ้ายังไม่มี', async () => {
     const t = setupTenant()
     const { server, tools } = fakeServer()

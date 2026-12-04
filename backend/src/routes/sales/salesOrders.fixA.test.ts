@@ -37,20 +37,32 @@ const putStatus = (url: string, token: string, status: string) =>
   request(app).put(url).set('Authorization', `Bearer ${token}`).send({ status })
 const qtyOf = (id: string) => (db.prepare('SELECT quantity FROM stock_items WHERE id = ?').get(id) as any).quantity
 
-describe('ยกเลิก SO ที่ยังเป็น DRAFT แต่ส่งของผ่าน DO ไปแล้ว', () => {
-  it('คืนสต็อกและกลับรายการ SO_COGS', async () => {
+describe('ยกเลิก SO ที่ส่งของผ่าน DO ไปแล้ว', () => {
+  it('Sales Phase 2: ยกเลิก SO ตรง ๆ ไม่ได้ (409 มีใบแจ้งหนี้/DO ค้าง) → ยกเลิกใบส่งของที่ส่งแล้วก่อน = คืนสต็อกและกลับรายการ SO_COGS → แล้วยกเลิก SO ได้', async () => {
     const admin = createTestUser({ role: 'ADMIN' })
     const { stockId, soId } = seed(admin.tenantId)
+    // Sales Phase 2: DO ยืนยันได้เฉพาะ SO ที่ยืนยันแล้ว (SO DRAFT → 409 INVALID_SO_STATUS)
+    expect((await putStatus(`/api/sales-orders/${soId}/status`, admin.token, 'CONFIRMED')).status).toBe(200)
     const d = createDeliveryOrderForSO(admin.tenantId, soId, { status: 'SHIPPED' })!
     const del = await putStatus(`/api/delivery-orders/${d.id}/status`, admin.token, 'DELIVERED')
-    expect(del.status).toBe(200)
+    expect(del.status, JSON.stringify(del.body)).toBe(200)
     expect(qtyOf(stockId)).toBe(40)
-    // DO ไม่ได้ดัน SO ออกจาก DRAFT ในสถานการณ์นี้ — บังคับให้ตรงกับเคสจริง
-    db.prepare("UPDATE sales_orders SET status = 'DRAFT' WHERE id = ?").run(soId)
+
+    const blocked = await putStatus(`/api/sales-orders/${soId}/status`, admin.token, 'CANCELLED')
+    expect(blocked.status).toBe(409)
+    expect(blocked.body.message, 'มีใบแจ้งหนี้ของ DO / DO ค้างอยู่').toBeTruthy()
+
+    // ADMIN ยกเลิก DO ที่ส่งแล้วได้เลย (MANAGER ต้องผ่านประตู sales_cancel)
+    const cx = await putStatus(`/api/delivery-orders/${d.id}/status`, admin.token, 'CANCELLED')
+    expect(cx.status, JSON.stringify(cx.body)).toBe(200)
+    expect(qtyOf(stockId), 'สต็อกต้องกลับมา').toBe(50)
+    const net = db.prepare(`SELECT COALESCE(SUM(CASE reference_type WHEN 'SO_COGS' THEN total_debit ELSE -total_debit END), 0) n
+      FROM journal_entries WHERE tenant_id = ? AND reference_id = ? AND reference_type IN ('SO_COGS', 'SO_COGS_CANCEL')`).get(admin.tenantId, soId) as any
+    expect(net.n, 'ต้นทุนขายถูกกลับรายการจนสุทธิเป็น 0').toBe(0)
 
     const res = await putStatus(`/api/sales-orders/${soId}/status`, admin.token, 'CANCELLED')
-    expect(res.status).toBe(200)
-    expect(qtyOf(stockId), 'สต็อกต้องกลับมา').toBe(50)
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect(qtyOf(stockId), 'ไม่คืนซ้ำ').toBe(50)
   })
 
   it('DRAFT ที่ไม่เคยตัดสต็อก ยกเลิกแล้วสต็อกไม่เพิ่ม', async () => {
@@ -63,15 +75,17 @@ describe('ยกเลิก SO ที่ยังเป็น DRAFT แต่�
 })
 
 describe('ใบส่งของของ SO ที่ยกเลิกแล้ว', () => {
-  it('DELIVERED ไม่ได้ (409) · delivered_qty/สต็อกไม่ขยับ · soStockAlreadyDeducted เป็น false หลังคืนสต็อก', async () => {
+  it('DELIVERED ไม่ได้ (409) · delivered_qty/สต็อกไม่ขยับ · ยืนยัน SO ไม่ตัดสต็อก (soStockAlreadyDeducted false ตลอด)', async () => {
     const admin = createTestUser({ role: 'ADMIN' })
     const { stockId, soId, soNumber } = seed(admin.tenantId)
     expect((await putStatus(`/api/sales-orders/${soId}/status`, admin.token, 'CONFIRMED')).status).toBe(200)
-    expect(soStockAlreadyDeducted(admin.tenantId, soNumber)).toBe(true)
-    const d = createDeliveryOrderForSO(admin.tenantId, soId, { status: 'SHIPPED' })!
-    expect((await putStatus(`/api/sales-orders/${soId}/status`, admin.token, 'CANCELLED')).status).toBe(200)
-    expect(qtyOf(stockId)).toBe(50)
+    // Sales Phase 2: ยืนยัน SO = จองอย่างเดียว ไม่มี movement OUT 'SO: x'
     expect(soStockAlreadyDeducted(admin.tenantId, soNumber)).toBe(false)
+    expect(qtyOf(stockId)).toBe(50)
+    const d = createDeliveryOrderForSO(admin.tenantId, soId, { status: 'SHIPPED' })!
+    // ยกเลิก SO ตอนมี DO ค้างอยู่ = 409 HAS_ACTIVE_DO — จำลอง SO ที่ถูกยกเลิกไปแล้วโดย SQL เพื่อเช็คว่า DO ปลุกไม่ได้
+    expect((await putStatus(`/api/sales-orders/${soId}/status`, admin.token, 'CANCELLED')).status).toBe(409)
+    db.prepare("UPDATE sales_orders SET status = 'CANCELLED' WHERE id = ?").run(soId)
 
     const res = await putStatus(`/api/delivery-orders/${d.id}/status`, admin.token, 'DELIVERED')
     expect(res.status).toBe(409)

@@ -9,6 +9,8 @@ import workOrderRouter from '../routes/workOrder.routes'
 import { createTestUser } from '../test/testAuth'
 import { createWorkOrder, transitionWorkOrder } from './workOrderTransition.service'
 import { planSalesOrderProduction, produceForSalesOrder } from './salesOrderProduction.service'
+import { confirmDeliveryOrder } from './deliveryBilling.service'
+import { createDeliveryOrderForSO } from '../routes/sales/shared'
 
 const app = express()
 app.use(express.json())
@@ -28,6 +30,10 @@ afterEach(() => {
     db.prepare('DELETE FROM stock_movements WHERE tenant_id = ?').run(t)
     db.prepare('DELETE FROM work_order_materials WHERE tenant_id = ?').run(t)
     db.prepare('DELETE FROM work_orders WHERE tenant_id = ?').run(t)
+    // Sales Phase 2: ยืนยันใบส่งของออกใบแจ้งหนี้/VAT/ใบค้างส่ง ผูก SO ไว้ ต้องลบก่อน
+    for (const tbl of ['vat_entries', 'tax_transactions', 'invoice_items', 'invoices', 'backorder_items', 'backorders']) {
+      try { db.prepare(`DELETE FROM ${tbl} WHERE tenant_id = ?`).run(t) } catch { /* ไม่มีตาราง/คอลัมน์ */ }
+    }
     db.prepare('DELETE FROM delivery_order_items WHERE tenant_id = ?').run(t)
     db.prepare('DELETE FROM delivery_orders WHERE tenant_id = ?').run(t)
     db.prepare('DELETE FROM sales_order_items WHERE tenant_id = ?').run(t)
@@ -254,9 +260,14 @@ describe('SO Make-To-Order (ผลิตอัตโนมัติจากใ�
     expect(confirmRes.body.success).toBe(true)
     expect(confirmRes.body.data.status).toBe('CONFIRMED')
 
-    // หลังยืนยัน SO สต็อกสินค้าสำเร็จรูปถูกตัดไป 2 เหลือ 0
+    // Sales Phase 2: ยืนยัน SO = จอง 2 (ไม่ตัดสต็อก ไม่มี shortfall เพราะผลิตครบแล้ว) · ตัดตอนยืนยันใบส่งของ
+    expect(confirmRes.body.shortfall).toEqual([])
     const fgStockAfterConfirm = db.prepare('SELECT quantity FROM stock_items WHERE id = ?').get(fg.id) as any
-    expect(fgStockAfterConfirm.quantity).toBe(0)
+    expect(fgStockAfterConfirm.quantity).toBe(2)
+    expect((db.prepare('SELECT reserved_qty FROM sales_order_items WHERE sales_order_id = ?').get(soId) as any).reserved_qty).toBe(2)
+    const doc = createDeliveryOrderForSO(T, soId, { createdBy: user.userId })!
+    confirmDeliveryOrder(T, doc.id, user.userId)
+    expect((db.prepare('SELECT quantity FROM stock_items WHERE id = ?').get(fg.id) as any).quantity).toBe(0)
 
     // ตรวจสอบ GET /api/sales-orders/:id มีฟิลด์ work_orders
     const soDetailRes = await request(app)
@@ -353,7 +364,7 @@ describe('SO Make-To-Order (ผลิตอัตโนมัติจากใ�
     expect(res.body.message).toMatch(/ไม่มีสูตรการผลิต/)
   })
 
-  it('Confirm SO ที่สินค้าขาดสต็อกตอบ 400 พร้อม code: INSUFFICIENT_STOCK', async () => {
+  it('Sales Phase 2: Confirm SO ที่สินค้าขาดสต็อกไม่บล็อก — 200 + shortfall (ขาด 4) · สต็อกไม่ขยับ · ด่านอยู่ที่ยืนยันใบส่งของ (DO_STOCK_SHORT)', async () => {
     const user = createTestUser({ role: 'ADMIN' })
     const T = trackTenant(user.tenantId)
     const customer = seedCustomer(T)
@@ -366,10 +377,17 @@ describe('SO Make-To-Order (ผลิตอัตโนมัติจากใ�
       .set('Authorization', `Bearer ${user.token}`)
       .send({ status: 'CONFIRMED' })
 
-    expect(res.status).toBe(400)
-    expect(res.body.success).toBe(false)
-    expect(res.body.code).toBe('INSUFFICIENT_STOCK')
-    expect(res.body.message).toMatch(/สต็อกไม่เพียงพอ: โต๊ะกาแฟ: ต้องการ 5 pcs มีในสต็อก 1 pcs/)
+    // เดิม: 400 INSUFFICIENT_STOCK "สต็อกไม่เพียงพอ: โต๊ะกาแฟ: ต้องการ 5 pcs มีในสต็อก 1 pcs"
+    expect(res.status).toBe(200)
+    expect(res.body.shortfall).toHaveLength(1)
+    expect(res.body.shortfall[0]).toMatchObject({ stockItemId: fg.id, requiredBaseQty: 5, onHandQty: 1, shortfallQty: 4 })
+    expect((db.prepare('SELECT status FROM sales_orders WHERE id = ?').get(soId) as any).status).toBe('CONFIRMED')
+    expect((db.prepare('SELECT quantity FROM stock_items WHERE id = ?').get(fg.id) as any).quantity).toBe(1)
+
+    const doc = createDeliveryOrderForSO(T, soId, { createdBy: user.userId })!
+    let err: any
+    try { confirmDeliveryOrder(T, doc.id, user.userId) } catch (e) { err = e }
+    expect(err?.code).toBe('DO_STOCK_SHORT')
   })
 
   it('RBAC: ผู้ใช้ทั่วไป (USER) โดน 403 ตอนสั่งผลิต shortfall', async () => {

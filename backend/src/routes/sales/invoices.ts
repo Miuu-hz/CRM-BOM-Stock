@@ -33,11 +33,12 @@ router.get('/', async (req: Request, res: Response) => {
 
     const invoices = db.prepare(`
       SELECT i.*, c.name as customer_name, c.code as customer_code,
-        so.so_number, so.customer_po_number, pb.bill_number as pos_bill_number
+        so.so_number, so.customer_po_number, pb.bill_number as pos_bill_number, dlv.do_number
       FROM invoices i
       LEFT JOIN customers c ON i.customer_id = c.id AND c.tenant_id = i.tenant_id
       LEFT JOIN sales_orders so ON i.sales_order_id = so.id AND so.tenant_id = i.tenant_id
       LEFT JOIN pos_running_bills pb ON i.pos_bill_id = pb.id AND pb.tenant_id = i.tenant_id
+      LEFT JOIN delivery_orders dlv ON i.delivery_order_id = dlv.id AND dlv.tenant_id = i.tenant_id
       WHERE i.tenant_id = ?
       ORDER BY i.created_at DESC
     `).all(tenantId)
@@ -56,11 +57,12 @@ router.get('/:id', async (req: Request, res: Response) => {
 
     const invoice = db.prepare(`
       SELECT i.*, c.name as customer_name, c.code as customer_code, c.tax_id as customer_tax_id, c.address as customer_address, c.email as customer_email, c.phone as customer_phone,
-        c.tax_branch as customer_tax_branch, so.so_number, so.customer_po_number, pb.bill_number as pos_bill_number
+        c.tax_branch as customer_tax_branch, so.so_number, so.customer_po_number, pb.bill_number as pos_bill_number, dlv.do_number
       FROM invoices i
       LEFT JOIN customers c ON i.customer_id = c.id AND c.tenant_id = i.tenant_id
       LEFT JOIN sales_orders so ON i.sales_order_id = so.id AND so.tenant_id = i.tenant_id
       LEFT JOIN pos_running_bills pb ON i.pos_bill_id = pb.id AND pb.tenant_id = i.tenant_id
+      LEFT JOIN delivery_orders dlv ON i.delivery_order_id = dlv.id AND dlv.tenant_id = i.tenant_id
       WHERE i.id = ? AND i.tenant_id = ?
     `).get(req.params.id, tenantId)
 
@@ -87,6 +89,13 @@ router.get('/:id', async (req: Request, res: Response) => {
       SELECT * FROM withholding_tax WHERE invoice_id = ? AND tenant_id = ?
     `).all(req.params.id, tenantId)
 
+    // มัดจำที่ตัดเข้าใบนี้ (FIFO ตามใบรับเงินล่วงหน้า) — ให้หน้าใบแจ้งหนี้โชว์ที่มาของยอดหักมัดจำ
+    const advanceApplications = db.prepare(`
+      SELECT aa.*, ar.advance_number FROM advance_applications aa
+      LEFT JOIN advance_receipts ar ON ar.id = aa.advance_receipt_id AND ar.tenant_id = aa.tenant_id
+      WHERE aa.invoice_id = ? AND aa.tenant_id = ? AND aa.status = 'ACTIVE' ORDER BY aa.created_at, aa.rowid
+    `).all(req.params.id, tenantId)
+
     const attachments = db.prepare(`
       SELECT * FROM invoice_attachments WHERE invoice_id = ? AND tenant_id = ? ORDER BY created_at ASC
     `).all(req.params.id, tenantId)
@@ -100,7 +109,7 @@ router.get('/:id', async (req: Request, res: Response) => {
     // ใช้เป็น max ของช่องกรอกยอด แทนการเพิ่ม endpoint ใหม่ (ตรรกะเดียวกับ creditNotes.ts ที่ใช้ตรวจจริง)
     const creditable_remaining = creditNoteCreditableRemaining(tenantId, req.params.id)
 
-    res.json({ success: true, data: { ...invoice, items, receipts, withholdingTax, attachments, receipt_url, receipt_qr, creditable_remaining } })
+    res.json({ success: true, data: { ...invoice, items, receipts, withholdingTax, advanceApplications, attachments, receipt_url, receipt_qr, creditable_remaining } })
   } catch (error) {
     console.error('Get invoice error:', error)
     res.status(500).json({ success: false, message: 'Failed to fetch invoice' })
@@ -112,6 +121,7 @@ router.get('/:id', async (req: Request, res: Response) => {
 const INVOICE_ERROR_STATUS: Record<string, number> = {
   SO_NOT_FOUND: 404,
   DUPLICATE_INVOICE: 409,
+  INVOICE_ISSUED_ON_DELIVERY: 409, // SO ใหม่ออกใบแจ้งหนี้ตอนยืนยันใบส่งของ ไม่สร้างมือ
   CURRENCY_NOT_FOUND: 400,
   INVALID_EXCHANGE_RATE: 400,
 }
@@ -138,7 +148,7 @@ router.post('/', async (req: Request, res: Response) => {
     res.status(201).json({ success: true, data: { ...invoice, items } })
   } catch (error) {
     if (error instanceof SalesBillingError) {
-      return res.status(INVOICE_ERROR_STATUS[error.code] || 400).json({ success: false, message: error.message })
+      return res.status(INVOICE_ERROR_STATUS[error.code] || 400).json({ success: false, code: error.code, message: error.message })
     }
     console.error('Create invoice error:', error)
     res.status(500).json({ success: false, message: 'Failed to create invoice' })
@@ -203,7 +213,7 @@ router.put('/:id/status', async (req: Request, res: Response) => {
         docDate: existing.invoice_date || existing.created_at, amount: existing.total_amount, reason: req.body.reason,
       })
       if (pending) return res.status(202).json(pendingCancelBody(pending, existing.invoice_number))
-      const invoice = cancelInvoiceNow(tenantId, existing.id)
+      const invoice = cancelInvoiceNow(tenantId, existing.id, req.user!.userId)
       recordAutoAction(gateArgs)
       return res.json({ success: true, data: invoice })
     }
@@ -216,7 +226,7 @@ router.put('/:id/status', async (req: Request, res: Response) => {
     res.json({ success: true, data: invoice })
   } catch (error) {
     if (error instanceof SalesCancelError) {
-      return res.status(error.status).json({ success: false, message: error.message })
+      return res.status(error.status).json({ success: false, ...(error.code ? { code: error.code } : {}), message: error.message })
     }
     console.error('Update invoice status error:', error)
     res.status(500).json({ success: false, message: 'Failed to update status' })

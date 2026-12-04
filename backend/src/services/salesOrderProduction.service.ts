@@ -3,6 +3,7 @@ import { convertQuantityBidirectional, normalizeUnit } from './unitConversion.se
 import { isServiceItem } from './stockItem.service'
 import { getBomIngredientsRecursive } from './pos-stock.service'
 import { roundQty } from '../utils/qty'
+import { getReservedQtyMap } from './stockReservation.service'
 import { createWorkOrder, transitionWorkOrder, WorkOrderTransitionError, TransitionActor } from './workOrderTransition.service'
 
 export interface SalesOrderItemStockCheck {
@@ -16,7 +17,10 @@ export interface SalesOrderItemStockCheck {
   stockQty: number
   sealedQty: number
   sealedInBase: number
-  availableTotal: number
+  availableTotal: number // ของจริงในคลัง (รวมที่ยังปิดห่อ) ไม่หักยอดจอง
+  onHandQty: number
+  reservedQty: number // ยอดจองของ SO อื่น (ไม่นับของ SO นี้)
+  availableQty: number // onHand − จองของ SO อื่น (ติดลบได้ = ต้องผลิต)
   isShort: boolean
   shortQty: number
   conversionFailed?: boolean
@@ -24,8 +28,9 @@ export interface SalesOrderItemStockCheck {
 }
 
 /**
- * Shared stock evaluation for Sales Order items.
- * Used for both confirming an SO and planning Make-To-Order shortfall production.
+ * Shared stock evaluation for Sales Order items — ใช้วางแผนผลิตส่วนที่ขาด (ยืนยัน SO ไม่ถูกบล็อกด้วยสต็อกแล้ว)
+ * ขาด = ของที่ SO นี้ต้องการที่ค้างส่ง − max(0, onHand − ยอดจองของ SO อื่น) · ไม่นับยอดจองของ SO นี้เอง
+ * (ไม่งั้นยืนยันแล้ว SO จองตัวเองไว้ จะเห็นว่าของไม่พอเสมอ — สัญญา §2.1/§10.1)
  */
 export function evaluateSalesOrderStock(tenantId: string, soId: string): SalesOrderItemStockCheck[] {
   const soItems = db.prepare(`
@@ -36,6 +41,9 @@ export function evaluateSalesOrderStock(tenantId: string, soId: string): SalesOr
     LEFT JOIN stock_items si ON soi.stock_item_id = si.id AND si.tenant_id = soi.tenant_id
     WHERE soi.sales_order_id = ? AND soi.tenant_id = ?
   `).all(soId, tenantId) as any[]
+
+  const otherReserved = getReservedQtyMap(tenantId, soItems.map(i => i.stock_item_id).filter(Boolean), { excludeSalesOrderId: soId })
+  const left = new Map<string, number>() // available ที่เหลือให้บรรทัดถัดไปของสินค้าเดียวกันใน SO นี้ (กันนับของซ้ำ)
 
   return soItems.map(it => {
     if (!it.stock_item_id || isServiceItem({ category: it.stock_category })) {
@@ -51,13 +59,16 @@ export function evaluateSalesOrderStock(tenantId: string, soId: string): SalesOr
         sealedQty: Number(it.stock_sealed || 0),
         sealedInBase: 0,
         availableTotal: Number(it.stock_qty || 0),
+        onHandQty: Number(it.stock_qty || 0),
+        reservedQty: 0,
+        availableQty: Number(it.stock_qty || 0),
         isShort: false,
         shortQty: 0,
         stockDisplayUnit: it.stock_display_unit || it.stock_unit || '',
       }
     }
 
-    let needQty = Number(it.quantity || 0)
+    let needQty = Math.max(0, Number(it.quantity || 0) - Number(it.delivered_qty || 0)) // เฉพาะที่ค้างส่ง
     const soUnit = it.unit || ''
     const stockUnit = it.stock_base_unit || it.stock_unit || ''
     let conversionFailed = false
@@ -83,8 +94,12 @@ export function evaluateSalesOrderStock(tenantId: string, soId: string): SalesOr
     }
 
     const availableTotal = (it.stock_qty ?? 0) + sealedInBase
-    const isShort = conversionFailed || (availableTotal < needQty)
-    const shortQty = conversionFailed ? needQty : Math.max(0, roundQty(needQty - availableTotal))
+    const reservedQty = otherReserved.get(it.stock_item_id) || 0
+    const availableQty = roundQty(availableTotal - reservedQty)
+    const avail = left.has(it.stock_item_id) ? left.get(it.stock_item_id)! : Math.max(0, availableQty)
+    left.set(it.stock_item_id, Math.max(0, roundQty(avail - needQty)))
+    const shortQty = conversionFailed ? needQty : Math.max(0, roundQty(needQty - avail))
+    const isShort = conversionFailed || shortQty > 0
 
     return {
       soItemId: it.id,
@@ -98,6 +113,9 @@ export function evaluateSalesOrderStock(tenantId: string, soId: string): SalesOr
       sealedQty: Number(it.stock_sealed || 0),
       sealedInBase,
       availableTotal,
+      onHandQty: roundQty(availableTotal),
+      reservedQty,
+      availableQty,
       isShort,
       shortQty,
       conversionFailed,
@@ -113,6 +131,9 @@ export interface SalesOrderProductionPlanItem {
   unit: string // product stock base unit
   orderedQty: number
   stockQty: number
+  onHandQty: number
+  reservedQty: number // จองของ SO อื่น
+  availableQty: number // onHand − จองของ SO อื่น (ติดลบได้)
   shortQty: number
   produceQty: number // ceil(shortQty)
   bomId: string | null
@@ -188,6 +209,9 @@ export function planSalesOrderProduction(tenantId: string, soId: string): SalesO
       unit: it.stockUnit,
       orderedQty: it.orderedQtyInBase,
       stockQty: it.availableTotal,
+      onHandQty: it.onHandQty,
+      reservedQty: it.reservedQty,
+      availableQty: it.availableQty,
       shortQty: it.shortQty,
       produceQty,
       bomId,

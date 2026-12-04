@@ -4,6 +4,7 @@ import { isValidImageFile, sanitizeFilename } from '../../utils/upload'
 import { convertQuantityBidirectional, autoUnpackIfNeeded, normalizeUnit, getUnitDisplayName } from '../../services/unitConversion.service'
 import { roundQty } from '../../utils/qty'
 import { ACC, ACC_META, resolveBankAccountGL } from '../../config/accountCodes'
+import { SalesPhase2Error } from '../../types/salesPhase2'
 import path from 'path'
 import fs from 'fs'
 
@@ -337,7 +338,9 @@ function soOutRefs(tenantId: string, soId: string, soNumber: string): string[] {
 function soReturnRefs(tenantId: string, soId: string, soNumber: string): string[] {
   const cns = db.prepare(`SELECT cn.cn_number FROM credit_notes cn JOIN invoices i ON i.id = cn.invoice_id AND i.tenant_id = cn.tenant_id
     WHERE i.sales_order_id = ? AND cn.tenant_id = ? AND cn.status != 'CANCELLED'`).all(soId, tenantId) as any[] // ใบที่ยกเลิกแล้ว เอาของที่รับคืนออกไปแล้ว (CN-CANCEL)
-  return [`SO: ${soNumber}`, ...cns.map(c => `CN: ${c.cn_number}`)]
+  // ใบส่งของที่ยกเลิกหลังยืนยัน (RETURN 'DO: x') ก็คือของที่คืนแล้ว — ไม่นับ = ยกเลิก SO คืนสต็อกซ้ำ
+  const dos = db.prepare('SELECT do_number FROM delivery_orders WHERE sales_order_id = ? AND tenant_id = ?').all(soId, tenantId) as any[]
+  return [`SO: ${soNumber}`, ...cns.map(c => `CN: ${c.cn_number}`), ...dos.map(d => `DO: ${d.do_number}`)]
 }
 
 function sumMovementsByItem(tenantId: string, type: 'OUT' | 'RETURN', refs: string[]): Map<string, number> {
@@ -413,7 +416,7 @@ function creditNoteCogsForSO(tenantId: string, soId: string): number {
  * เพราะส่วนที่ใบลดหนี้รับคืนไปก่อนแล้วถูกกลับด้วย CREDIT_NOTE_COGS ไปแล้ว กลับซ้ำ = สต็อกในงบสูงกว่าสต็อกจริง
  * ไม่เคยลง SO_COGS (ตัดผ่านใบส่งของ/เอกสารเก่า) หรือกลับครบแล้ว (ยกเลิกซ้ำ) → ยอดค้างเป็นศูนย์ ไม่ทำอะไร
  */
-function reverseSoCogsForRestored(tenantId: string, soId: string, soNumber: string, restoreCost: number) {
+export function reverseSoCogsForRestored(tenantId: string, soId: string, soNumber: string, restoreCost: number) {
   const amount = Math.min(restoreCost, netSoCogs(tenantId, soId)) // ไม่กลับเกินยอดที่ยังค้างอยู่
   if (amount <= 0.005) return
   postJournal({
@@ -441,6 +444,11 @@ function reverseSoCogsForRestored(tenantId: string, soId: string, soNumber: stri
  */
 export function restoreStockForSO(tenantId: string, soId: string, soNumber: string) {
   const items = db.prepare('SELECT * FROM sales_order_items WHERE sales_order_id = ?').all(soId) as any[]
+  // ยกเลิก SO = เลิกจองด้วยเสมอ (Sales Phase 2: ยืนยัน SO จองสต็อกไม่ได้ตัด)
+  db.prepare('UPDATE sales_order_items SET reserved_qty = 0 WHERE sales_order_id = ? AND tenant_id = ?').run(soId, tenantId)
+  // SO ใหม่ (ไม่ legacy) ที่ยังไม่มี OUT เลย = ไม่เคยตัดสต็อก → ไม่มีอะไรให้คืน · ห้ามตกไปแตกแบบ "เอกสารเก่า" ด้านล่างที่เติมสต็อกให้ทุกบรรทัด
+  const soRow = db.prepare('SELECT legacy_stock_deducted FROM sales_orders WHERE id = ? AND tenant_id = ?').get(soId, tenantId) as any
+  if (soRow && !soRow.legacy_stock_deducted && !soHasOut(tenantId, soId, soNumber)) return
 
   const insertReturn = db.prepare(`INSERT INTO stock_movements (id, tenant_id, stock_item_id, type, quantity, movement_unit, movement_quantity, source_line_id, reference, notes, created_at, created_by)
     VALUES (?, ?, ?, 'RETURN', ?, ?, ?, ?, ?, ?, ?, 'system')`)
@@ -677,33 +685,54 @@ export function soHasOut(tenantId: string, soId: string, soNumber: string): bool
 }
 
 /**
- * ออกใบส่งของจากคำสั่งขาย — เอาเฉพาะของที่ยังค้างส่ง (quantity - delivered_qty)
+ * ออกใบส่งของจากคำสั่งขาย — ได้หลายใบต่อ SO (ส่งทยอย): เอาเฉพาะของที่ยังไม่ได้ส่งและยังไม่ถูกใบส่งของอื่นที่ยังเปิดอยู่จองไว้
+ * remaining = quantity − delivered_qty − จำนวนในใบส่งของสถานะ DRAFT/READY/SHIPPED (กันใบร่างหลายใบรวมกันเกินจำนวนสั่ง)
  *
- * ตั้งสถานะเริ่มต้นเป็น SHIPPED ไม่ใช่ DELIVERED โดยตั้งใจ: สต็อกถูกตัดไปตั้งแต่
- * ยืนยัน SO แล้ว การให้คนรับของกดยืนยัน DELIVERED เองจึงเป็นขั้นที่เหลือไว้ให้
- * หน้างานกด และ delivered_qty ก็ไปอัปเดตที่นั่นที่เดียว (PUT /:id/status)
+ * ไม่แตะสต็อก/ไม่ลงบัญชีเลย — ตัดสต็อก ต้นทุน ออกใบแจ้งหนี้ ทำตอนยืนยันใบส่งของ (DELIVERED) · สต็อกถูกจองที่ SO แล้ว
+ * ตั้งสถานะเริ่มต้นเป็น SHIPPED (ไม่ใช่ DELIVERED) ให้หน้างานกดยืนยันเอง
  *
- * คืน null เมื่อมีใบที่ยังไม่ถูกยกเลิกอยู่แล้ว หรือไม่มีของค้างส่ง — เรียกซ้ำได้ปลอดภัย
+ * opts.items = ระบุจำนวนรายบรรทัด (salesOrderItemId + quantity) — เกินค้างส่ง → SalesPhase2Error 400 EXCEEDS_REMAINING_QTY,
+ * ส่ง [] → 400 EMPTY_DO_LINES · ไม่ระบุ = ทุกบรรทัดเท่าที่ค้าง · คืน null เมื่อไม่มีของค้างให้ออก (เรียกซ้ำได้ปลอดภัย)
  */
 export function createDeliveryOrderForSO(
   tenantId: string,
   soId: string,
-  opts: { createdBy?: string; status?: string; notes?: string } = {}
-): { id: string; do_number: string } | null {
+  opts: {
+    createdBy?: string | null; status?: string; notes?: string; deliveryDate?: string; shippingAddress?: string
+    driverName?: string; vehiclePlate?: string; items?: Array<{ salesOrderItemId: string; quantity: number }>
+  } = {}
+): { id: string; doNumber: string; do_number: string } | null {
   const so = db.prepare('SELECT * FROM sales_orders WHERE id = ? AND tenant_id = ?').get(soId, tenantId) as any
   if (!so) return null
 
-  const existing = db.prepare("SELECT id FROM delivery_orders WHERE tenant_id = ? AND sales_order_id = ? AND status != 'CANCELLED' LIMIT 1")
-    .get(tenantId, soId)
-  if (existing) return null
+  const open = db.prepare(`SELECT doi.sales_order_item_id AS id, SUM(doi.quantity) AS q FROM delivery_order_items doi
+    JOIN delivery_orders d ON d.id = doi.delivery_order_id AND d.tenant_id = doi.tenant_id
+    WHERE d.tenant_id = ? AND d.sales_order_id = ? AND d.status IN ('DRAFT', 'READY', 'SHIPPED') GROUP BY doi.sales_order_item_id`)
+    .all(tenantId, soId) as any[]
+  const openByLine = new Map(open.map(o => [o.id, Number(o.q) || 0]))
+  const lines = (db.prepare('SELECT * FROM sales_order_items WHERE sales_order_id = ? AND tenant_id = ?').all(soId, tenantId) as any[])
+    .map(i => ({ ...i, remaining: roundQty(Number(i.quantity || 0) - Number(i.delivered_qty || 0) - (openByLine.get(i.id) || 0)) }))
 
-  const items = (db.prepare('SELECT * FROM sales_order_items WHERE sales_order_id = ?').all(soId) as any[])
-    .map(i => ({ ...i, remaining: roundQty(Number(i.quantity || 0) - Number(i.delivered_qty || 0)) }))
-    .filter(i => i.remaining > 0)
-  if (items.length === 0) return null
+  let items: Array<{ line: any; qty: number }>
+  if (opts.items) {
+    if (opts.items.length === 0) throw new SalesPhase2Error(400, 'EMPTY_DO_LINES', 'กรุณาระบุจำนวนสินค้าที่ต้องการส่งอย่างน้อย 1 รายการ')
+    items = opts.items.filter(i => Number(i.quantity) > 0).map(i => {
+      const line = lines.find(l => l.id === i.salesOrderItemId)
+      if (!line) throw new SalesPhase2Error(400, 'INVALID_SO_ITEM', 'พบรายการที่ไม่ได้อยู่ในคำสั่งขายนี้')
+      const qty = roundQty(Number(i.quantity))
+      if (qty > line.remaining + 1e-6) {
+        throw new SalesPhase2Error(400, 'EXCEEDS_REMAINING_QTY', `จำนวนส่งเกินจำนวนค้างส่งของรายการ ${line.product_name || ''} (ค้างส่ง ${Math.max(0, line.remaining)} ${line.unit || ''})`)
+      }
+      return { line, qty }
+    })
+    if (items.length === 0) throw new SalesPhase2Error(400, 'EMPTY_DO_LINES', 'กรุณาระบุจำนวนสินค้าที่ต้องการส่งอย่างน้อย 1 รายการ')
+  } else {
+    items = lines.filter(l => l.remaining > 0).map(l => ({ line: l, qty: l.remaining }))
+    if (items.length === 0) return null
+  }
 
   // sales_orders ไม่มีที่อยู่จัดส่งของตัวเอง ใช้ที่อยู่ลูกค้าเป็นค่าเริ่มต้นให้แก้ทีหลังได้
-  const cust = db.prepare('SELECT address FROM customers WHERE id = ?').get(so.customer_id) as any
+  const cust = db.prepare('SELECT address FROM customers WHERE id = ? AND tenant_id = ?').get(so.customer_id, tenantId) as any
 
   const id = generateId()
   const now = new Date().toISOString()
@@ -712,23 +741,25 @@ export function createDeliveryOrderForSO(
   db.transaction(() => {
     // ออกเลขในทรานแซกชันเดียวกับการ insert — ถ้า insert ล้มเหลว ตัวนับต้องย้อนกลับไปด้วย
     // ไม่ใช่เสียเลขไปเปล่าๆ (ponytail ของเดิม: ออกเลขไว้ก่อนนอกทรานแซกชัน)
-    doNumber = formatDocumentNumber('DO', tenantId, 'DELIVERY_ORDER', new Date().getFullYear(), 5, so.delivery_date || now)
+    const deliveryDate = opts.deliveryDate || so.delivery_date || now
+    doNumber = formatDocumentNumber('DO', tenantId, 'DELIVERY_ORDER', new Date().getFullYear(), 5, deliveryDate)
     db.prepare(`
       INSERT INTO delivery_orders (id, tenant_id, do_number, sales_order_id, customer_id, delivery_date,
         delivery_address, driver_name, vehicle_plate, status, notes, created_by, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?)
-    `).run(id, tenantId, doNumber, soId, so.customer_id, so.delivery_date || now,
-      cust?.address || '', opts.status || 'SHIPPED', opts.notes || '', opts.createdBy || 'system', now, now)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, tenantId, doNumber, soId, so.customer_id, deliveryDate,
+      opts.shippingAddress || cust?.address || '', opts.driverName || '', opts.vehiclePlate || '', opts.status || 'SHIPPED',
+      opts.notes || '', opts.createdBy || 'system', now, now)
 
     const insertItem = db.prepare(`
-      INSERT INTO delivery_order_items (id, tenant_id, delivery_order_id, sales_order_item_id, product_id, quantity, notes)
-      VALUES (?, ?, ?, ?, ?, ?, '')
+      INSERT INTO delivery_order_items (id, tenant_id, delivery_order_id, sales_order_item_id, product_id, quantity, unit_price, discount_percent, notes)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, '')
     `)
-    for (const it of items) {
+    for (const { line, qty } of items) {
       // product_id ว่างได้ ตัวสินค้าจริงตามไปจาก sales_order_item_id -> stock_item_id
-      insertItem.run(generateId(), tenantId, id, it.id, it.product_id || null, it.remaining)
+      insertItem.run(generateId(), tenantId, id, line.id, line.product_id || null, qty, Number(line.unit_price || 0), Number(line.discount_percent || 0))
     }
   })()
 
-  return { id, do_number: doNumber }
+  return { id, doNumber, do_number: doNumber }
 }

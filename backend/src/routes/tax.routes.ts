@@ -165,10 +165,14 @@ function syncVatOutputFromPosBills(tenantId: string) {
 // ด้วย AND i.pos_bill_id IS NULL ไม่งั้นภาษีขายบิลเดียวกันจะถูกนับซ้ำ 2 รอบ (ยอดนำส่งสรรพากรผิด)
 function syncVatOutputFromSalesInvoices(tenantId: string) {
   const rows = db.prepare(
-    `SELECT i.id, i.invoice_number, i.invoice_date, i.subtotal, i.tax_amount, i.total_amount, i.tax_rate,
+    // tax_amount = ภาษีสุทธิหลังหักส่วนที่เก็บไปแล้วตอนรับมัดจำ (ไม่ใช่ gross_tax_amount — ไม่งั้นนับซ้ำกับใบรับมัดจำ)
+    // ฐานภาษีเอาจาก vat_entries ของใบนั้น (= ฐานหลังหักมัดจำ) ใบเก่าที่ไม่มีแถวใช้ subtotal เดิม
+    `SELECT i.id, i.invoice_number, i.invoice_date, COALESCE(ve.base_amount, i.subtotal) AS subtotal, i.tax_amount,
+            COALESCE(ve.total_amount, i.total_amount) AS total_amount, i.tax_rate,
             i.customer_id, c.name as customer_name, c.tax_id as customer_tax_id
      FROM invoices i
      LEFT JOIN customers c ON i.customer_id = c.id
+     LEFT JOIN vat_entries ve ON ve.tenant_id = i.tenant_id AND ve.document_type = 'INVOICE' AND ve.document_id = i.id
      WHERE i.tenant_id = ? AND i.status != 'CANCELLED' AND i.tax_amount > 0 AND i.pos_bill_id IS NULL`
   ).all(tenantId) as any[]
 
@@ -203,7 +207,7 @@ function syncVatOutputFromCreditNotes(tenantId: string) {
     `SELECT cn.id, cn.cn_number, cn.credit_date, cn.subtotal, cn.tax_amount, cn.total_amount, cn.tax_rate,
             cn.customer_id, c.name as customer_name, c.tax_id as customer_tax_id
      FROM credit_notes cn
-     JOIN invoices i ON cn.invoice_id = i.id AND i.tenant_id = cn.tenant_id
+     LEFT JOIN invoices i ON cn.invoice_id = i.id AND i.tenant_id = cn.tenant_id
      LEFT JOIN customers c ON cn.customer_id = c.id AND c.tenant_id = cn.tenant_id
      WHERE cn.tenant_id = ? AND cn.status IN ('ISSUED', 'APPLIED') AND cn.tax_amount > 0 AND i.pos_bill_id IS NULL`
   ).all(tenantId) as any[]
@@ -263,6 +267,70 @@ function syncVatOutputFromCreditNotes(tenantId: string) {
       Math.abs(Number(tx.total_amount) || 0),
       tx.tax_rate || 7
     )
+  }
+}
+
+// ใบรับเงินมัดจำ = ภาษีขายวันรับเงิน (ม.78/1) · ใบที่ยกเลิก/ใบแจ้งหนี้ที่ยกเลิกแต่เคยซิงค์ไว้: งวดเดิมยัง OPEN ลบแถว
+// งวดยื่น/ปิดแล้ว ลงแถวติดลบวันนี้ (ธรรมเนียมเดียวกับ reverseVatEntryOnCancel) — ไม่ปลุกกลับเพราะ query ด้านบนกรอง CANCELLED
+function syncVatOutputFromAdvanceReceipts(tenantId: string) {
+  if (!isVatRegistered(tenantId)) return
+  const rows = db.prepare(
+    `SELECT a.id, a.advance_number, a.receipt_date, a.subtotal_amount, a.tax_amount, a.total_amount, a.tax_rate,
+            a.customer_id, c.name as customer_name, c.tax_id as customer_tax_id
+     FROM advance_receipts a
+     LEFT JOIN customers c ON a.customer_id = c.id AND c.tenant_id = a.tenant_id
+     WHERE a.tenant_id = ? AND a.status != 'CANCELLED' AND a.tax_amount > 0`
+  ).all(tenantId) as any[]
+
+  for (const a of rows) {
+    const docDate = toYMD(a.receipt_date)
+    const periodId = ensurePeriod(tenantId, docDate)
+    if (!periodId || transactionExists(tenantId, 'ADVANCE_RECEIPT', a.id)) continue
+    db.prepare(
+      `INSERT INTO tax_transactions (
+         id, tenant_id, period_id, transaction_type, source_type, source_id, document_number, document_date,
+         partner_id, partner_name, partner_tax_id, description, base_amount, tax_amount, total_amount, tax_rate, is_deductible
+       ) VALUES (?, ?, ?, 'VAT_OUTPUT', 'ADVANCE_RECEIPT', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
+    ).run(
+      generateId(), tenantId, periodId, a.id, a.advance_number, docDate,
+      a.customer_id ?? null, a.customer_name || 'ลูกค้า', a.customer_tax_id ?? null,
+      `ภาษีขายจากใบรับเงินมัดจำ ${a.advance_number}`,
+      a.subtotal_amount ?? 0, a.tax_amount ?? 0, a.total_amount ?? 0, a.tax_rate || 7
+    )
+  }
+}
+
+function syncCancelledSalesVat(tenantId: string) {
+  const today = thaiDateStr()
+  for (const [src, table, numCol] of [['SALES_INVOICE', 'invoices', 'invoice_number'], ['ADVANCE_RECEIPT', 'advance_receipts', 'advance_number']]) {
+    const cancelled = db.prepare(
+      `SELECT t.*, p.status AS period_status, d.${numCol} AS doc_no
+       FROM tax_transactions t
+       JOIN ${table} d ON d.id = t.source_id AND d.tenant_id = t.tenant_id
+       LEFT JOIN tax_periods p ON p.id = t.period_id AND p.tenant_id = t.tenant_id
+       WHERE t.tenant_id = ? AND t.source_type = ? AND d.status = 'CANCELLED'`
+    ).all(tenantId, src) as any[]
+    for (const tx of cancelled) {
+      if (!tx.period_status || tx.period_status === 'OPEN') {
+        db.prepare('DELETE FROM tax_transactions WHERE id = ? AND tenant_id = ?').run(tx.id, tenantId)
+        continue
+      }
+      if (transactionExists(tenantId, `${src}_CANCEL`, tx.source_id)) continue
+      const todayPeriodId = ensurePeriod(tenantId, today)
+      if (!todayPeriodId) continue
+      db.prepare(
+        `INSERT INTO tax_transactions (
+           id, tenant_id, period_id, transaction_type, source_type, source_id, document_number, document_date,
+           partner_id, partner_name, partner_tax_id, description, base_amount, tax_amount, total_amount, tax_rate, is_deductible
+         ) VALUES (?, ?, ?, 'VAT_OUTPUT', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
+      ).run(
+        generateId(), tenantId, todayPeriodId, `${src}_CANCEL`, tx.source_id, `${tx.doc_no}-REV`, today,
+        tx.partner_id, tx.partner_name, tx.partner_tax_id,
+        `ปรับลดภาษีขาย ยกเลิก ${tx.doc_no} (งวดเดิมยื่นแล้ว)`,
+        -Math.abs(Number(tx.base_amount) || 0), -Math.abs(Number(tx.tax_amount) || 0), -Math.abs(Number(tx.total_amount) || 0),
+        tx.tax_rate || 7
+      )
+    }
   }
 }
 
@@ -432,6 +500,8 @@ function syncTaxData(tenantId: string) {
   syncVatInputFromCustomerBuybacks(tenantId)
   syncVatOutputFromPosBills(tenantId)
   syncVatOutputFromSalesInvoices(tenantId)
+  syncVatOutputFromAdvanceReceipts(tenantId)
+  syncCancelledSalesVat(tenantId)
   syncVatOutputFromCreditNotes(tenantId)
   syncWhtFromSupplierPayments(tenantId)
   syncWhtReceivedFromCustomerWht(tenantId)

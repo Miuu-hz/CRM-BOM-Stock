@@ -5,7 +5,8 @@ import db from '../../db/sqlite'
 import { generateId } from '../../utils/id'
 import { authenticate } from '../../middleware/auth.middleware'
 import salesOrdersRouter from './salesOrders'
-import { createSalesJournal } from './shared'
+import { createSalesJournal, createDeliveryOrderForSO } from './shared'
+import { confirmDeliveryOrder } from '../../services/deliveryBilling.service'
 import { applyStockMovement, StockMovementError } from '../../services/stockMovement.service'
 import { ACC } from '../../config/accountCodes'
 import { createTestUser } from '../../test/testAuth'
@@ -44,7 +45,7 @@ function seedSO(tenantId: string) {
 const qtyOf = (id: string) => (db.prepare('SELECT quantity FROM stock_items WHERE id = ?').get(id) as any).quantity
 
 describe('รายการบริการในใบสั่งขาย', () => {
-  it('ยืนยัน SO ที่มีค่าขนส่ง (สต็อก 0, หน่วยไม่ตรง) + สินค้าที่มีของ ผ่าน · ไม่มี movement ของบริการ', async () => {
+  it('ยืนยัน SO ที่มีค่าขนส่ง (สต็อก 0, หน่วยไม่ตรง) + สินค้าที่มีของ ผ่าน · ไม่มี movement/การจองของบริการ · ยืนยัน DO ตัดเฉพาะสินค้า', async () => {
     const admin = createTestUser({ role: 'ADMIN' })
     const { soId, goods, shipping } = seedSO(admin.tenantId)
 
@@ -55,19 +56,37 @@ describe('รายการบริการในใบสั่งขาย'
     const res = await request(app).put(`/api/sales-orders/${soId}/status`).set('Authorization', `Bearer ${admin.token}`).send({ status: 'CONFIRMED' })
     expect(res.status, res.body.message).toBe(200)
     expect((db.prepare('SELECT status FROM sales_orders WHERE id = ?').get(soId) as any).status).toBe('CONFIRMED')
+    // Sales Phase 2: ยืนยัน SO = จอง (ไม่ตัดสต็อก) · บริการไม่จอง ไม่อยู่ใน shortfall
+    expect(qtyOf(goods)).toBe(50)
+    expect(res.body.shortfall).toEqual([])
+    const reservedOf = (id: string) => (db.prepare('SELECT COALESCE(SUM(reserved_qty), 0) r FROM sales_order_items WHERE sales_order_id = ? AND stock_item_id = ?').get(soId, id) as any).r
+    expect(reservedOf(goods)).toBe(10)
+    expect(reservedOf(shipping)).toBe(0)
+
+    // ตัดสต็อกตอนยืนยัน DO — บริการไม่มีของให้ตัด/ตรวจ
+    const d = createDeliveryOrderForSO(admin.tenantId, soId, { createdBy: admin.userId })!
+    confirmDeliveryOrder(admin.tenantId, d.id, admin.userId)
     expect(qtyOf(goods)).toBe(40)
     expect(qtyOf(shipping)).toBe(0)
     expect((db.prepare('SELECT COUNT(*) c FROM stock_movements WHERE stock_item_id = ?').get(shipping) as any).c).toBe(0)
   })
 
-  it('สินค้าจริงที่ของไม่พอยังถูกบล็อก', async () => {
+  it('สินค้าจริงที่ของไม่พอ: ยืนยัน SO ผ่าน (คืน shortfall เฉพาะสินค้า) · ยืนยัน DO ถูกบล็อก DO_STOCK_SHORT', async () => {
     const admin = createTestUser({ role: 'ADMIN' })
     const { soId, goods } = seedSO(admin.tenantId)
     db.prepare('UPDATE stock_items SET quantity = 5 WHERE id = ?').run(goods)
+    // Sales Phase 2: เดิมยืนยัน SO ตอนของไม่พอ = 400 "สต็อกไม่เพียงพอ" — ตอนนี้ไม่บล็อก ด่านอยู่ที่ยืนยัน DO
     const res = await request(app).put(`/api/sales-orders/${soId}/status`).set('Authorization', `Bearer ${admin.token}`).send({ status: 'CONFIRMED' })
-    expect(res.status).toBe(400)
-    expect(res.body.message).toMatch(/สต็อกไม่เพียงพอ: หมอน/)
-    expect(res.body.message).not.toMatch(/ค่าขนส่ง/)
+    expect(res.status).toBe(200)
+    expect(res.body.shortfall).toHaveLength(1)
+    expect(res.body.shortfall[0]).toMatchObject({ stockItemId: goods, requiredBaseQty: 10, shortfallQty: 5 })
+
+    const d = createDeliveryOrderForSO(admin.tenantId, soId, { createdBy: admin.userId })!
+    let err: any
+    try { confirmDeliveryOrder(admin.tenantId, d.id, admin.userId) } catch (e) { err = e }
+    expect(err?.code).toBe('DO_STOCK_SHORT')
+    expect(err.details.items.map((i: any) => i.stockItemId), 'ค่าขนส่งไม่อยู่ในรายการที่ขาด').toEqual([goods])
+    expect(qtyOf(goods)).toBe(5)
   })
 
   it('ใบแจ้งหนี้: ค่าขนส่งลง 4201 รายได้ค่าบริการ ที่เหลือ 4101', () => {

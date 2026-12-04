@@ -12,6 +12,7 @@ import { roundQty } from '../../utils/qty'
 import { calcVat } from '../../utils/vat'
 import { closedPeriodLabel } from '../journal.routes'
 import { registerCredit, removeCredit, CustomerCreditError } from '../../services/customerCredit.service'
+import { restoreAdvanceForCancelledCreditNote } from '../../services/advancePayment.service'
 
 const router = Router()
 
@@ -193,6 +194,24 @@ function enrichCreditNotesForPrint(tenantId: string, rows: any[]): any[] {
   }
 
   return rows.map(cn => {
+    // ใบลดหนี้ของใบรับเงินมัดจำ (ไม่มี invoice_id) — ใบกำกับเดิมคือใบรับเงินล่วงหน้า
+    if (cn.advance_receipt_id) {
+      const adv = db.prepare('SELECT receipt_date, subtotal_amount FROM advance_receipts WHERE id = ? AND tenant_id = ?').get(cn.advance_receipt_id, tenantId) as any
+      const earlier = db.prepare(`SELECT COALESCE(SUM(subtotal), 0) AS s FROM credit_notes WHERE tenant_id = ? AND advance_receipt_id = ?
+        AND status IN ('ISSUED', 'APPLIED') AND id != ? AND (created_at < ? OR (created_at = ? AND id < ?))`)
+        .get(tenantId, cn.advance_receipt_id, cn.id, cn.created_at, cn.created_at, cn.id) as any
+      const originalValue = Math.max(0, r2(Number(adv?.subtotal_amount || 0) - Number(earlier?.s || 0)))
+      const diff = r2(cn.subtotal || 0)
+      return {
+        ...cn,
+        original_invoice_date: adv?.receipt_date ? thaiDateStr(adv.receipt_date) : null,
+        original_value: originalValue,
+        correct_value: r2(originalValue - diff),
+        difference: diff,
+        vat: r2(cn.tax_amount || 0),
+        reason_code: cn.reason_code ?? null,
+      }
+    }
     const inv = invMap.get(cn.invoice_id)
     const baseExVat = invoiceIssuedBaseExVat(inv)
     const siblings = issuedCnsByInv.get(cn.invoice_id) || []
@@ -654,6 +673,8 @@ export function cancelCreditNoteNow(tenantId: string, cnId: string, userId: stri
     db.prepare("UPDATE credit_notes SET status = 'CANCELLED', updated_at = ? WHERE id = ? AND tenant_id = ?").run(now, cn.id, tenantId)
     // ใบ DRAFT ใหม่ไม่เคยหักยอด (balance_applied = 0) → ไม่คืนอะไร · ใบที่ออกแล้ว/ใบเก่า (NULL) หักไปแล้ว → คืน
     restoreCreditNoteBalance(tenantId, cn, now)
+    // ใบลดหนี้ของมัดจำ: คืนยอดกลับใบรับเงินล่วงหน้า (ถ้าเครดิต/เงินคืนถูกใช้ไปแล้ว removeCredit ข้างบน throw 409 ไปก่อนแล้ว)
+    restoreAdvanceForCancelledCreditNote(tenantId, cn)
   })()
   return db.prepare('SELECT * FROM credit_notes WHERE id = ? AND tenant_id = ?').get(cnId, tenantId) as any
 }
@@ -688,10 +709,11 @@ router.get('/', async (req: Request, res: Response) => {
     const creditNotes = db.prepare(`
       SELECT cn.*, c.name as customer_name, c.code as customer_code,
         c.tax_id as customer_tax_id, c.address as customer_address,
-        i.invoice_number
+        i.invoice_number, ar.advance_number
       FROM credit_notes cn
       LEFT JOIN customers c ON cn.customer_id = c.id AND c.tenant_id = cn.tenant_id
       LEFT JOIN invoices i ON cn.invoice_id = i.id AND i.tenant_id = cn.tenant_id
+      LEFT JOIN advance_receipts ar ON cn.advance_receipt_id = ar.id AND ar.tenant_id = cn.tenant_id
       WHERE cn.tenant_id = ?
       ORDER BY cn.created_at DESC
     `).all(tenantId) as any[]
@@ -713,10 +735,11 @@ router.get('/:id', async (req: Request, res: Response) => {
     const creditNote = db.prepare(`
       SELECT cn.*, c.name as customer_name, c.code as customer_code,
         c.tax_id as customer_tax_id, c.address as customer_address,
-        i.invoice_number
+        i.invoice_number, ar.advance_number
       FROM credit_notes cn
       LEFT JOIN customers c ON cn.customer_id = c.id AND c.tenant_id = cn.tenant_id
       LEFT JOIN invoices i ON cn.invoice_id = i.id AND i.tenant_id = cn.tenant_id
+      LEFT JOIN advance_receipts ar ON cn.advance_receipt_id = ar.id AND ar.tenant_id = cn.tenant_id
       WHERE cn.id = ? AND cn.tenant_id = ?
     `).get(req.params.id, tenantId) as any
 
