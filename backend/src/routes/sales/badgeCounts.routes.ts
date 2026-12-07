@@ -22,7 +22,7 @@ router.get('/badge-counts', async (req: Request, res: Response) => {
     ).get(tenantId) as any).cnt as number
 
     const deliveryOrders = (db.prepare(
-      `SELECT COUNT(*) as cnt FROM delivery_orders WHERE tenant_id = ? AND status IN ('DRAFT', 'READY')`
+      `SELECT COUNT(*) as cnt FROM delivery_orders WHERE tenant_id = ? AND status IN ('DRAFT', 'READY', 'SHIPPED')` // = DO_OPEN: ออกแล้วรอยืนยันส่งของ
     ).get(tenantId) as any).cnt as number
 
     const invoices = (db.prepare(
