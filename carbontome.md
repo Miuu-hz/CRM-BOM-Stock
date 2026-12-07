@@ -2308,3 +2308,9 @@ tsc ผ่าน · backend 1615 / frontend 421 เทสต์ผ่าน · G
 - badge-counts orders นับ DRAFT + CONFIRMED + PROCESSING/READY/PARTIAL (flow ใหม่ SO ค้างที่ CONFIRMED → เดิมเลข 0 ตลอด)
 - ลบแท็บ/ปุ่มเทมเพลตใบเสนอราคาในหน้าขาย (ฟีเจอร์ค้าง ปุ่มสร้าง/ใช้แค่ toast) · backend /sales/quotation-templates ยังอยู่
 - Rollback: คืน dist จาก /scratch/pre-sales-badge-dist + git revert
+
+## 2026-12-07 — สั่งผลิตส่วนที่ขาดหลังยืนยัน SO (แก้ผลข้างเคียง Phase 2)
+- อาการ: F&B ขายสินค้าผลิตตามสั่ง (สต็อก 0) ไม่ได้ — SO-001/002-071226, SO-002/003-061226 ค้าง READY, DO ค้าง SHIPPED ไม่มีใบแจ้งหนี้
+- ต้นเหตุ: produceForSalesOrder รับแค่ DRAFT แต่ Phase 2 เปิดหน้าต่างสั่งผลิตหลังยืนยัน SO → 400 ทุกครั้ง, DO confirm จึงติด DO_STOCK_SHORT
+- แก้: อนุญาต SO สถานะจอง (CONFIRMED..PARTIAL, ไม่ใช่ legacy) + ปุ่ม "สั่งผลิตส่วนที่ขาด" ในหน้ายืนยันใบส่งของตอนของขาด + เทสต์ flow เต็ม
+- Rollback: dist /scratch/pre-sales-produce-dist + git revert
