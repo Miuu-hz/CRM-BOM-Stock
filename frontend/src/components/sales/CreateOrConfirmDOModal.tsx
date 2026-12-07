@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Truck, AlertTriangle } from 'lucide-react'
 import toast from 'react-hot-toast'
+import salesService from '../../services/sales.service'
 import { DocModal, DocBand, DocSection, DocFooter, btnPrimary, btnClose } from '../common/DocModal'
 import { todayBangkokStr } from './BuybackModal'
 import { calcVat, sumLines } from '../../utils/vat'
@@ -80,6 +81,24 @@ export function CreateOrConfirmDOModal({ mode, salesOrder, deliveryOrder, onClos
   const [backorder, setBackorder] = useState(true)
   const [saving, setSaving] = useState(false)
   const [shortages, setShortages] = useState<DOStockShortageItem[]>([])
+  const [producing, setProducing] = useState(false)
+  const soId = salesOrder?.id || deliveryOrder?.sales_order_id
+
+  // ของไม่พอส่ง → สั่งผลิตส่วนที่ขาดของ SO นี้ (WO ผลิตเสร็จทันที ของเข้าคลัง) แล้วกดยืนยันส่งของอีกครั้ง
+  const produce = async () => {
+    if (!soId) return
+    setProducing(true)
+    try {
+      const r = await salesService.produceShortfall(soId)
+      const wos = (r?.workOrders || []).map((w: any) => w.wo_number).join(', ')
+      toast.success(wos ? `ผลิตเสร็จแล้ว ${wos} — กดยืนยันส่งของอีกครั้ง` : 'ไม่มีรายการที่ต้องผลิตเพิ่ม — ลองยืนยันอีกครั้ง')
+      setShortages([])
+    } catch (err: any) {
+      toast.error(errInfo(err).message || 'สั่งผลิตไม่สำเร็จ')
+    } finally {
+      setProducing(false)
+    }
+  }
 
   const q = (l: Line) => Math.min(l.max, Math.max(0, Number(qty[l.key]) || 0))
   const picked = lines.filter(l => q(l) > 0)
@@ -170,6 +189,12 @@ export function CreateOrConfirmDOModal({ mode, salesOrder, deliveryOrder, onClos
               </li>
             ))}
           </ul>
+          {soId && (
+            <button type="button" onClick={produce} disabled={producing}
+              className="px-3 py-1.5 rounded-lg bg-phopy-indigo text-white text-xs font-semibold hover:bg-phopy-indigo/80 disabled:opacity-50">
+              {producing ? 'กำลังสั่งผลิต…' : t('sales.shortfall.produceBtn', 'สั่งผลิตส่วนที่ขาด')}
+            </button>
+          )}
         </div>
       )}
 

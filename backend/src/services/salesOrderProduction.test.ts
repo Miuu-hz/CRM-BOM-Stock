@@ -390,6 +390,32 @@ describe('SO Make-To-Order (ผลิตอัตโนมัติจากใ�
     expect(err?.code).toBe('DO_STOCK_SHORT')
   })
 
+  it('Sales Phase 2: SO ยืนยันแล้ว (จองไว้) ของขาด → สั่งผลิตส่วนที่ขาดได้ → ยืนยันใบส่งของผ่าน ออกใบแจ้งหนี้', async () => {
+    const user = createTestUser({ role: 'MANAGER' })
+    const T = trackTenant(user.tenantId)
+    const customer = seedCustomer(T)
+    const fg = seedStockItem(T, { name: 'ผ้าห่มนวม MTO', category: 'FINISHED', quantity: 1, unit: 'pcs', baseUnit: 'pcs', unitCost: 100 })
+    const raw = seedStockItem(T, { name: 'ผ้าห่มวัตถุดิบ', category: 'RAW', quantity: 50, unit: 'm', baseUnit: 'm', unitCost: 10 })
+    const bom = seedBom(T, fg.id, { isSemiFinished: 0, outputQty: 1, outputUnit: 'pcs' })
+    seedBomItem(T, bom.id, { itemType: 'MATERIAL', materialId: raw.id, quantity: 2, unit: 'm' })
+    const { id: soId } = seedSalesOrder(T, customer.id, [{ stockItemId: fg.id, quantity: 5, unit: 'pcs', unitPrice: 500 }])
+
+    const conf = await request(app).put(`/api/sales-orders/${soId}/status`).set('Authorization', `Bearer ${user.token}`).send({ status: 'CONFIRMED' })
+    expect(conf.status).toBe(200)
+
+    // เดิม: 400 "ต้องเป็น DRAFT" — ยืนยันแล้วสั่งผลิตไม่ได้ ส่งของ/ออกใบกำกับไม่ได้เลย
+    const prod = await request(app).post(`/api/sales-orders/${soId}/produce-shortfall`).set('Authorization', `Bearer ${user.token}`)
+    expect(prod.status).toBe(200)
+    expect(prod.body.data.workOrders).toHaveLength(1)
+    expect(prod.body.data.workOrders[0]).toMatchObject({ quantity: 4, status: 'COMPLETED' })
+    expect((db.prepare('SELECT quantity FROM stock_items WHERE id = ?').get(fg.id) as any).quantity).toBe(5)
+
+    const doc = createDeliveryOrderForSO(T, soId, { createdBy: user.userId })!
+    const out = confirmDeliveryOrder(T, doc.id, user.userId) as any
+    expect(out.invoice).toBeTruthy()
+    expect((db.prepare('SELECT quantity FROM stock_items WHERE id = ?').get(fg.id) as any).quantity).toBe(0)
+  })
+
   it('RBAC: ผู้ใช้ทั่วไป (USER) โดน 403 ตอนสั่งผลิต shortfall', async () => {
     const admin = createTestUser({ role: 'ADMIN' })
     const T = trackTenant(admin.tenantId)

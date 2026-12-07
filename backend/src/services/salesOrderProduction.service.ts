@@ -3,7 +3,7 @@ import { convertQuantityBidirectional, normalizeUnit } from './unitConversion.se
 import { isServiceItem } from './stockItem.service'
 import { getBomIngredientsRecursive } from './pos-stock.service'
 import { roundQty } from '../utils/qty'
-import { getReservedQtyMap } from './stockReservation.service'
+import { getReservedQtyMap, RESERVING_STATUSES } from './stockReservation.service'
 import { createWorkOrder, transitionWorkOrder, WorkOrderTransitionError, TransitionActor } from './workOrderTransition.service'
 
 export interface SalesOrderItemStockCheck {
@@ -342,8 +342,11 @@ export function produceForSalesOrder(
     throw new WorkOrderTransitionError(404, 'Sales order not found')
   }
 
-  if (so.status !== 'DRAFT') {
-    throw new WorkOrderTransitionError(400, `ไม่สามารถสั่งผลิตได้ — คำสั่งขายอยู่ในสถานะ ${so.status} (ต้องเป็น DRAFT)`)
+  // Sales Phase 2: ยืนยัน SO แล้ว (จองไว้ ยังส่งไม่ครบ) ต้องสั่งผลิตส่วนที่ขาดได้ — ไม่งั้นยืนยันใบส่งของไม่ได้ (DO_STOCK_SHORT) ออกใบกำกับไม่ได้
+  // SO เก่า (legacy) ตัดสต็อกไปแล้วตามระบบเดิม → ไม่มีอะไรต้องผลิตเพิ่ม
+  const reservingSO = RESERVING_STATUSES.includes(so.status) && !so.legacy_stock_deducted
+  if (so.status !== 'DRAFT' && !reservingSO) {
+    throw new WorkOrderTransitionError(400, `ไม่สามารถสั่งผลิตได้ — คำสั่งขายอยู่ในสถานะ ${so.status}`)
   }
 
   const plan = planSalesOrderProduction(tenantId, soId)
