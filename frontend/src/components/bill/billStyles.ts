@@ -734,4 +734,48 @@ export const BILL_CSS = `
 .signature-line { border-bottom: 1px solid #474e5d; }
 .signature-date { color: #5b6272; }
 .bill-footer-info { color: #5b6272; border-top-color: #aeb4c0; }
+/* ── A4/A5 แบบกระชับ (เจ้าของร้านขอ 2026-12-07: ใบเสนอราคา 5 รายการขึ้นหน้า 2 ทั้งที่หน้าแรกว่างครึ่งแผ่น) ──
+   ต้นเหตุ: ก้อนท้าย (ยอดรวม+ชำระเงิน+ลายเซ็น) สูง ~110mm ต้องอยู่หน้าเดียวกับรายการท้าย ≥2 แถว
+   และหน้าต่างพิมพ์ไม่มี reset ทุก <p> ได้ margin 1em ของเบราว์เซอร์ (ลายเซ็น/ท้ายกระดาษ/หมายเหตุ)
+   ตอนนี้: ตัด margin <p>, หัวกระดาษ/กล่อง/แถว/ช่องเซ็นเตี้ยลง, QR เล็กลง — ไม่แตะ thermal ── */
+.bill-a4 p, .bill-a5 p { margin: 0; }
+.bill-a4, .bill-a5 { line-height: 1.4; }
+.bill-a4 .bill-header, .bill-a5 .bill-header { margin-bottom: 8px; gap: 14px; }
+.bill-a4 .bill-logo-img, .bill-a4 .bill-logo-box { width: 42px; height: 42px; border-radius: 9px; }
+.bill-a4 .bill-title-th { font-size: 22px; margin-top: 0; line-height: 1.2; }
+.bill-a4 .bill-title-en { margin-top: 0; letter-spacing: 1.5px; }
+.bill-a4 .bill-draft-label, .bill-a5 .bill-draft-label { line-height: 1.2; }
+.bill-a4 .bill-status-badge, .bill-a5 .bill-status-badge { margin-top: 1px; padding: 0 8px; }
+.bill-a4 .bill-page-badge, .bill-a5 .bill-page-badge { margin-top: 1px; font-size: 11px; }
+.bill-a4 .bill-head-grid { gap: 10px; margin-bottom: 10px; grid-template-columns: 1fr 1fr 230px; }
+.bill-a4 .bill-party-col .party-row, .bill-a5 .bill-party-col .party-row { margin-bottom: 1px; gap: 4px; }
+.bill-a4 .bill-meta-col, .bill-a5 .bill-meta-col { padding: 6px 10px; border-radius: 8px; }
+.bill-a4 .bill-meta-col .meta-row, .bill-a5 .bill-meta-col .meta-row { margin-bottom: 1px; }
+.bill-a4 .bill-meta-col hr, .bill-a5 .bill-meta-col hr { margin: 4px 0; }
+.bill-a4 .bill-items-section, .bill-a5 .bill-items-section { margin-bottom: 8px; }
+.bill-a4 .bill-items-table th { padding: 5px 7px; }
+.bill-a4 .bill-items-table td { padding: 4px 7px; }
+.bill-a4 .item-desc, .bill-a5 .item-desc { margin-top: 0; }
+.bill-a4 .summary-line, .bill-a5 .summary-line { padding: 1px 0; }
+.bill-a4 .bill-summary-section { grid-template-columns: 1fr 260px; gap: 14px; }
+.bill-a4 .bill-summary-box, .bill-a5 .bill-summary-box { padding: 7px 12px; border-radius: 8px; }
+.bill-a4 .summary-row, .bill-a5 .summary-row { margin-bottom: 2px; }
+.bill-a4 .summary-row .big { font-size: 18px; }
+.bill-a4 .summary-row.total, .bill-a5 .summary-row.total { padding: 4px 10px; margin: 3px -10px -3px; font-size: 14px; }
+.bill-a4 .bill-notes, .bill-a5 .bill-notes { margin-top: 4px; padding: 5px 10px; }
+.bill-a4 .bill-payment-method, .bill-a5 .bill-payment-method { margin-top: 4px; padding: 5px 10px; }
+.bill-a4 .bill-pay-section, .bill-a5 .bill-pay-section { margin-top: 8px; padding: 7px 12px; gap: 12px; border-radius: 8px; }
+.bill-a4 .bill-section-heading, .bill-a5 .bill-section-heading { margin-bottom: 3px; }
+.bill-a4 .pay-row, .bill-a5 .pay-row { margin-bottom: 0; }
+.bill-a4 .pay-row .pay-account { font-size: 14px; }
+.bill-a4 .bill-pay-qr img, .bill-a4 .bill-pay-qr-pair .bill-pay-qr img { width: 78px; height: 78px; border-width: 3px; }
+.bill-a4 .qr-box { width: 68px; height: 68px; font-size: 16px; }
+.bill-a4 .pay-qr-cap { margin-top: 1px; }
+.bill-a4 .bill-notes-block, .bill-a5 .bill-notes-block { margin-top: 8px; }
+.bill-a4 .bill-signatures { margin-top: 2px; gap: 12px; }
+.bill-a4 .signature-line { height: 30px; margin-bottom: 3px; }
+.bill-a4 .signature-date { margin-top: 0; }
+.bill-a4 .bill-footer-info, .bill-a5 .bill-footer-info { margin-top: 6px; padding-top: 3px; line-height: 1.35; font-size: 10px; }
+.bill-closing > .bill-footer { padding-top: 6px; }
+.bill-page-foot { margin-top: 3px; }
 `
