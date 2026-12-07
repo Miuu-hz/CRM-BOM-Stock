@@ -2314,3 +2314,5 @@ tsc ผ่าน · backend 1615 / frontend 421 เทสต์ผ่าน · G
 - ต้นเหตุ: produceForSalesOrder รับแค่ DRAFT แต่ Phase 2 เปิดหน้าต่างสั่งผลิตหลังยืนยัน SO → 400 ทุกครั้ง, DO confirm จึงติด DO_STOCK_SHORT
 - แก้: อนุญาต SO สถานะจอง (CONFIRMED..PARTIAL, ไม่ใช่ legacy) + ปุ่ม "สั่งผลิตส่วนที่ขาด" ในหน้ายืนยันใบส่งของตอนของขาด + เทสต์ flow เต็ม
 - Rollback: dist /scratch/pre-sales-produce-dist + git revert
+
+## 2026-12-07 — เลขแท็บใบส่งของนับ SHIPPED (ออกแล้วรอยืนยัน) · rollback: /scratch/pre-sales-dobadge-dist + git revert
