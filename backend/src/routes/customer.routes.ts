@@ -4,6 +4,7 @@ import db from '../db/sqlite'
 import { randomUUID } from 'crypto'
 import { phoneDigits } from '../utils/phone'
 import { availablePoints } from '../services/qrRewards.service'
+import { submitMasterEdit, MasterEditError } from '../services/masterEdit.service'
 
 const router = Router()
 
@@ -218,85 +219,13 @@ router.post('/', (req: Request, res: Response) => {
 // Update customer (ตรวจสอบว่าเป็นของบริษัทนี้ก่อน)
 router.put('/:id', (req: Request, res: Response) => {
   try {
-    const tenantId = req.user!.tenantId
-    const { id } = req.params
-    const body = req.body
-    const { name, companyName, contactName, email, phone, city, address, taxId, taxBranch, creditLimit, status, vatMode, leadSource, campaign } = body
-
-    // เลขผู้เสียภาษี: เช็คแค่รูปแบบเมื่อส่งมา ไม่บังคับต้องส่ง (เหมือนตอนสร้าง)
-    if (taxId && !/^\d{13}$/.test(taxId)) {
-      return res.status(400).json({ success: false, message: 'เลขผู้เสียภาษีต้องเป็นตัวเลข 13 หลัก' })
-    }
-    if (vatMode != null && !VALID_VAT_MODES.includes(vatMode)) {
-      return res.status(400).json({ success: false, message: `vatMode ต้องเป็นหนึ่งใน ${VALID_VAT_MODES.join(', ')}` })
-    }
-
-    // Check if customer exists and belongs to this tenant
-    const existing = db.prepare('SELECT * FROM customers WHERE id = ? AND tenant_id = ?')
-      .get(id, tenantId) as any
-    
-    if (!existing) {
-      return res.status(404).json({ success: false, message: 'ไม่พบลูกค้า' })
-    }
-
-    // Sensitive field changes require Admin / Owner / Master
-    const targetName = name !== undefined ? name : companyName
-    const isNameChanged = targetName !== undefined && targetName !== existing.name
-    const isPhoneChanged = phone !== undefined && phone !== (existing.phone || '')
-    const isCreditLimitChanged = creditLimit !== undefined && Number(creditLimit) !== Number(existing.credit_limit || 0)
-
-    if ((isNameChanged || isPhoneChanged || isCreditLimitChanged) && !isAdminOrOwner(req.user as any)) {
-      return res.status(403).json({
-        success: false,
-        message: 'การเปลี่ยนแปลงข้อมูลสำคัญ (ชื่อบริษัท, เบอร์โทร, วงเงินเครดิต) ต้องได้รับอนุมัติจากผู้ดูแลระบบ (Admin) ขึ้นไป'
-      })
-    }
-
-    const resolvedName = targetName !== undefined ? targetName : existing.name
-    const resolvedContactName = contactName !== undefined ? contactName : existing.contact_name
-    const resolvedEmail = email !== undefined ? email : existing.email
-    const resolvedPhone = phone !== undefined ? phone : existing.phone
-    const resolvedCity = city !== undefined ? city : existing.city
-    // ponytail: fix COALESCE bug — allow null or empty string to clear optional fields if explicitly passed
-    const resolvedAddress = 'address' in body ? (address || null) : existing.address
-    const resolvedTaxId = 'taxId' in body ? (taxId || null) : existing.tax_id
-    const resolvedTaxBranch = 'taxBranch' in body ? (taxBranch || 'สำนักงานใหญ่') : existing.tax_branch
-    const resolvedCreditLimit = creditLimit !== undefined ? Number(creditLimit) : existing.credit_limit
-    const resolvedVatMode = 'vatMode' in body ? (vatMode || null) : existing.vat_mode
-    const resolvedLeadSource = 'leadSource' in body ? (leadSource || null) : existing.lead_source
-    const resolvedCampaign = 'campaign' in body ? (campaign || null) : existing.campaign
-    const resolvedStatus = status !== undefined ? status : existing.status
-
-    const now = new Date().toISOString()
-    
-    db.prepare(`
-      UPDATE customers 
-      SET name = ?,
-          contact_name = ?,
-          email = ?,
-          phone = ?,
-          city = ?,
-          address = ?,
-          tax_id = ?,
-          tax_branch = ?,
-          credit_limit = ?,
-          vat_mode = ?,
-          lead_source = ?,
-          campaign = ?,
-          status = ?,
-          updated_at = ?
-      WHERE id = ? AND tenant_id = ?
-    `).run(
-      resolvedName, resolvedContactName, resolvedEmail, resolvedPhone, resolvedCity,
-      resolvedAddress, resolvedTaxId, resolvedTaxBranch, resolvedCreditLimit,
-      resolvedVatMode, resolvedLeadSource, resolvedCampaign, resolvedStatus,
-      now, id, tenantId
-    )
-    
-    res.json({ success: true, message: 'อัปเดตลูกค้าสำเร็จ' })
+    // พนักงานแก้ = ร่างรออนุมัติ / ADMIN·MASTER·OWNER·MANAGER·GM แก้ได้เลย — ดู services/masterEdit.service.ts
+    const { status, body } = submitMasterEdit('customers', req.user! as any, req.params.id, req.body || {})
+    res.status(status).json(body)
   } catch (error) {
-    console.error('Update customer error:', error)
-    res.status(500).json({ success: false, message: 'ไม่สามารถอัปเดตลูกค้าได้' })
+    if (error instanceof MasterEditError) return res.status(error.status).json({ success: false, message: error.message })
+    console.error('Update customers error:', error)
+    res.status(500).json({ success: false, message: 'ไม่สามารถบันทึกการแก้ไขได้' })
   }
 })
 

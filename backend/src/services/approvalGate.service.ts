@@ -35,6 +35,8 @@ export type GateCategory = 'stock_adjust' | 'pos_void' | 'doc_edit' | 'sales_ord
   | 'shift_swap'
   // คำขอทำงานนอกสถานที่ — อนุมัติแล้ว offsite_requests → APPROVED วันนั้นเช็คอินได้ทุกที่
   | 'offsite'
+  // แก้ทะเบียนลูกค้า/คู่ค้า — พนักงานแก้ = ร่างรออนุมัติเสมอ, ADMIN/MASTER/OWNER/MANAGER/GM แก้ได้เลยและอนุมัติร่างได้
+  | 'master_edit'
 
 /** ระดับความร้ายแรงในบันทึกความเคลื่อนไหว — เก็บใน payload.severity หน้า /approvals ใช้เลือกอีโมจิ */
 export type Severity = 'high' | 'medium' | 'low' | 'info'
@@ -55,7 +57,7 @@ const APPROVER_ROLES = new Set(['ADMIN', 'MASTER', 'OWNER'])
  * ไม่อ่าน approval_settings (ปิดไม่ได้) และไม่มี bypass รายคน/ตามแผนก — ข้ามได้เฉพาะ ADMIN/MASTER/OWNER
  * (ผู้เรียกต้อง recordAutoAction เองหลังทำสำเร็จ เหมือนหมวดอื่น)
  */
-const ALWAYS_REQUIRED = new Set<GateCategory>(['sales_cancel', 'purchase_cancel', 'close_adjust'])
+const ALWAYS_REQUIRED = new Set<GateCategory>(['sales_cancel', 'purchase_cancel', 'close_adjust', 'master_edit'])
 
 // หมวดอนุมัติ → resource ในระบบสิทธิ์เดิม (Settings > สิทธิ์การใช้งาน) ที่ถือว่า "ผูกกัน"
 const CATEGORY_RESOURCE: Record<GateCategory, string> = {
@@ -77,11 +79,17 @@ const CATEGORY_RESOURCE: Record<GateCategory, string> = {
   advance: 'hr',
   shift_swap: 'hr',
   offsite: 'hr',
+  master_edit: 'customers',
 }
 
 /** GM ตามที่เจ้าของกำหนด (2026-10-24) = ADMIN/MASTER/OWNER หรือแผนก CEO */
 export function isGm(user: GateUser): boolean {
   return APPROVER_ROLES.has(user.role) || !!user.departments?.includes('CEO')
+}
+
+/** หมวดแก้ทะเบียนลูกค้า/คู่ค้า: MANAGER แก้เองได้และอนุมัติร่างของคนอื่นได้ (เจ้าของสั่ง 2026-12-09: admin หรือ manager) */
+export function managerActsOn(user: GateUser, category?: string): boolean {
+  return category === 'master_edit' && user.role === 'MANAGER'
 }
 
 /** หมวดที่ต้องอนุมัติเสมอ (ยกเลิกเอกสารขาย/ซื้อ): GM ทำเองได้เลย และอนุมัติคำขอคนอื่นได้ไม่ต้องมอบสิทธิ์/ไม่ติดเพดาน 5,000 */
@@ -116,7 +124,7 @@ export function isLeaveManagerFor(tenantId: string, userId: string, leaveRequest
 
 /** ADMIN/MASTER/OWNER อนุมัติได้เสมอ นอกนั้นต้องถูกมอบสิทธิ์รายคน และไม่เกิน 5,000 บาท (หมวด leave เพิ่มหัวหน้าแผนกตรง) */
 export function canApprove(tenantId: string, user: GateUser, moduleType?: string, amount = 0, referenceId?: string): boolean {
-  if (APPROVER_ROLES.has(user.role) || gmActsOn(user, moduleType)) return true
+  if (APPROVER_ROLES.has(user.role) || gmActsOn(user, moduleType) || managerActsOn(user, moduleType)) return true
   if ((moduleType === 'leave' || moduleType === 'shift_swap' || moduleType === 'offsite') && referenceId && isLeaveManagerFor(tenantId, user.userId, referenceId, moduleType)) return true
   // Non-admins capped at 5,000 THB max
   if (amount > 5000) return false
@@ -141,7 +149,7 @@ export function isApprovalRequired(
   category: GateCategory,
   amount = 0
 ): boolean {
-  if (APPROVER_ROLES.has(user.role) || gmActsOn(user, category)) return false
+  if (APPROVER_ROLES.has(user.role) || gmActsOn(user, category) || managerActsOn(user, category)) return false
   if (ALWAYS_REQUIRED.has(category)) return true
 
   const setting = db.prepare(
@@ -171,7 +179,7 @@ export function posDiscountApprovalPct(tenantId: string): number {
  * แต่เช็คลัดตรงนี้ก่อนเพื่อไม่ต้องพึ่งพา departments/customPermissions ที่อาจไม่ได้ส่งมา)
  */
 export function hasBypass(tenantId: string, user: GateUser, category: GateCategory): boolean {
-  if (APPROVER_ROLES.has(user.role) || gmActsOn(user, category)) return true
+  if (APPROVER_ROLES.has(user.role) || gmActsOn(user, category) || managerActsOn(user, category)) return true
   if (ALWAYS_REQUIRED.has(category)) return false
 
   const perm = db.prepare(

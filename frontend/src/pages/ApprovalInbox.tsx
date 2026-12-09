@@ -45,13 +45,14 @@ const MODULE_LABELS: Record<string, string> = {
   advance:           'ขอเบิก/ยืมเงิน',
   shift_swap:        'ขอแลกกะ',
   offsite:           'ขอทำงานนอกสถานที่',
+  master_edit:       'แก้ไขข้อมูลลูกค้า/คู่ค้า',
 }
 
 const MODULE_ICON: Record<string, string> = {
   pos_void: '🧾', pos_discount: '🏷️', pos_price_override: '💲', pos_item_void: '🍳', pos_cash_move: '💵', pos_shift_close: '🔒',
   pos_invoice: '🧾', stock_adjust: '📦', stock_adjustments: '📦', doc_edit: '✏️',
   purchase_request: '📝', purchase_order: '🛒', sales_order: '📄', work_orders: '🏭',
-  pos_shift_expense: '💸', sales_cancel: '🚫', purchase_cancel: '🚫', leave: '🌴', advance: '💵', shift_swap: '🔁', offsite: '📍',
+  pos_shift_expense: '💸', sales_cancel: '🚫', purchase_cancel: '🚫', leave: '🌴', advance: '💵', shift_swap: '🔁', offsite: '📍', master_edit: '👥',
 }
 
 // ระดับความร้ายแรง: backend ใส่ไว้ใน payload.severity ตอนลงบันทึก · แถวเก่า/หมวดอื่นเดาจากหมวด
@@ -307,6 +308,14 @@ function fmtDiffValue(v: any): string {
   return String(v)
 }
 
+// ชื่อช่องใน diff ของร่างแก้ลูกค้า/คู่ค้า (master_edit) — ช่องที่ไม่อยู่ในนี้แสดงชื่อดิบ
+const FIELD_LABELS: Record<string, string> = {
+  name: 'ชื่อ', contactName: 'ผู้ติดต่อ', email: 'อีเมล', phone: 'เบอร์โทร', city: 'จังหวัด',
+  address: 'ที่อยู่', taxId: 'เลขผู้เสียภาษี', taxBranch: 'สาขา', creditLimit: 'วงเงินเครดิต',
+  status: 'สถานะ', vatMode: 'โหมด VAT', leadSource: 'ที่มาลูกค้า', campaign: 'แคมเปญ',
+  type: 'ประเภท', paymentTerms: 'เงื่อนไขชำระ', rating: 'คะแนน', notes: 'หมายเหตุ',
+}
+
 function buildDiff(before: any, payload: any): { field: string; before: string; after: string }[] {
   if (!before && !payload) return []
   const keys = new Set([...Object.keys(before || {}), ...Object.keys(payload || {})])
@@ -315,7 +324,7 @@ function buildDiff(before: any, payload: any): { field: string; before: string; 
     const b = before?.[k]
     const a = payload?.[k]
     if (JSON.stringify(b) === JSON.stringify(a)) return
-    rows.push({ field: k, before: fmtDiffValue(b), after: fmtDiffValue(a) })
+    rows.push({ field: FIELD_LABELS[k] ?? k, before: fmtDiffValue(b), after: fmtDiffValue(a) })
   })
   return rows
 }

@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express'
 import { authenticate, requireRole } from '../middleware/auth.middleware'
 import db from '../db/sqlite'
 import { randomUUID } from 'crypto'
+import { applyMasterUpdate, MasterEditError } from '../services/masterEdit.service'
 import { approvalDenyReason, canApprove as canApproveRequests, gmActsOn, isGm, isLeaveManagerFor } from '../services/approvalGate.service'
 import { applyStockMovement, applyManualUnpack, StockMovementError } from '../services/stockMovement.service'
 import { cancelPosBill } from '../services/posBillCancel.service'
@@ -291,7 +292,9 @@ router.get('/pending', async (req: Request, res: Response) => {
 
     const moduleTypes = userPerms.map((p: any) => p.module_type)
     // GM (แผนก CEO) อนุมัติหมวดยกเลิกเอกสารได้โดยไม่ต้องมอบสิทธิ์ — ต้องเห็นคำขอในกล่องด้วย
-    if (!isBlanketApprover && isGm(req.user! as any)) moduleTypes.push('sales_cancel', 'purchase_cancel')
+    if (!isBlanketApprover && isGm(req.user! as any)) moduleTypes.push('sales_cancel', 'purchase_cancel', 'master_edit')
+    // MANAGER อนุมัติร่างแก้ลูกค้า/คู่ค้าได้โดยไม่ต้องมอบสิทธิ์ (managerActsOn)
+    if (!isBlanketApprover && req.user!.role === 'MANAGER') moduleTypes.push('master_edit')
 
     const hasLeavePerm = isBlanketApprover || moduleTypes.includes('leave')
     const hasSwapPerm = isBlanketApprover || moduleTypes.includes('shift_swap')
@@ -563,6 +566,9 @@ export async function handleDecision(req: Request, res: Response) {
       // ทรานแซกชัน rollback แล้ว คำขอยัง PENDING — ผู้อนุมัติเห็นเหตุผลแล้วปฏิเสธ/แก้ต้นเหตุได้
       return res.status((error as any).status === 404 ? 404 : 409).json({ success: false, message: `อนุมัติไม่สำเร็จ: ${error.message}` })
     }
+    if (error instanceof MasterEditError) {
+      return res.status(error.status === 404 ? 404 : 409).json({ success: false, message: `อนุมัติไม่สำเร็จ: ${error.message}` })
+    }
     if (error instanceof MonthCloseError) {
       return res.status(409).json({ success: false, message: `อนุมัติไม่สำเร็จ: ${error.message}` })
     }
@@ -600,6 +606,10 @@ function executeApprovedAction(request: any, executorId: string, executorName: s
     // รายการปรับปรุงปิดเดือน: post ด้วย service ตัวเดียวกับที่ GM กดอนุมัติเอง (ร่าง JV / รับชำระ / ยกเลิกใบจ่ายเงินที่ลงซ้ำ)
     const payload = request.payload ? JSON.parse(request.payload) : {}
     postCloseRecords(request.tenant_id, Array.isArray(payload.recordIds) ? payload.recordIds : [], executorName)
+  } else if (request.module_type === 'master_edit') {
+    // ร่างแก้ทะเบียนลูกค้า/คู่ค้า: เขียนเฉพาะช่องที่ขอแก้ ด้วย service เดียวกับตอนผู้มีสิทธิ์แก้เอง
+    const stored = request.payload ? JSON.parse(request.payload) : null
+    if (stored?.update) applyMasterUpdate(request.reference_type, request.tenant_id, request.reference_id, stored.update)
   } else if (request.reference_type === 'work_orders') {
     // Work order approved - can proceed to production
     db.prepare("UPDATE work_orders SET status = 'APPROVED', updated_at = ? WHERE id = ? AND tenant_id = ?")

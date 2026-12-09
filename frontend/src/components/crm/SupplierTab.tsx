@@ -287,7 +287,8 @@ function SupplierModal({ open, supplier, onClose, onSave }: {
     setSaving(true)
     try {
       if (supplier) {
-        await supplierService.update(supplier.id, form)
+        const res = await supplierService.update(supplier.id, form)
+        if (res?.pending_approval) alert(res.message)
       } else {
         await supplierService.create(form)
       }

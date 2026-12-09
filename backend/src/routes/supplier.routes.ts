@@ -3,6 +3,7 @@ import { authenticate } from '../middleware/auth.middleware'
 import db from '../db/sqlite'
 import { randomUUID } from 'crypto'
 import { userCan } from '../services/rbac.service'
+import { submitMasterEdit, MasterEditError } from '../services/masterEdit.service'
 
 const router = Router()
 
@@ -137,38 +138,16 @@ router.post('/', async (req: Request, res: Response) => {
 })
 
 // PUT update supplier
-router.put('/:id', async (req: Request, res: Response) => {
+router.put('/:id', (req: Request, res: Response) => {
   try {
-    const tenantId = req.user!.tenantId
     if (!userCan(req.user!, 'suppliers', 'write')) return res.status(403).json(deny('แก้'))
-    const { name, type, contactName, email, phone, address, city, taxId, paymentTerms, rating, status, notes, vatMode } = req.body
-    if (vatMode != null && !VALID_VAT_MODES.includes(vatMode)) {
-      return res.status(400).json({ success: false, message: `vatMode ต้องเป็นหนึ่งใน ${VALID_VAT_MODES.join(', ')}` })
-    }
-    const now = new Date().toISOString()
-
-    // Check if supplier exists and belongs to this tenant
-    const existing = db.prepare('SELECT id FROM suppliers WHERE id = ? AND tenant_id = ?').get(req.params.id, tenantId)
-    if (!existing) {
-      return res.status(404).json({ success: false, message: 'Supplier not found' })
-    }
-
-    db.prepare(`
-      UPDATE suppliers SET
-        name = COALESCE(?, name), type = COALESCE(?, type), contact_name = COALESCE(?, contact_name),
-        email = COALESCE(?, email), phone = COALESCE(?, phone), address = COALESCE(?, address),
-        city = COALESCE(?, city), tax_id = COALESCE(?, tax_id), payment_terms = COALESCE(?, payment_terms),
-        rating = COALESCE(?, rating), status = COALESCE(?, status), notes = COALESCE(?, notes),
-        vat_mode = COALESCE(?, vat_mode),
-        updated_at = ?
-      WHERE id = ? AND tenant_id = ?
-    `).run(name, type, contactName, email, phone, address, city, taxId, paymentTerms, rating, status, notes, vatMode, now, req.params.id, tenantId)
-
-    const supplier = db.prepare('SELECT * FROM suppliers WHERE id = ? AND tenant_id = ?').get(req.params.id, tenantId)
-    res.json({ success: true, data: supplier })
+    // พนักงานแก้ = ร่างรออนุมัติ / ADMIN·MASTER·OWNER·MANAGER·GM แก้ได้เลย — ดู services/masterEdit.service.ts
+    const { status, body } = submitMasterEdit('suppliers', req.user! as any, req.params.id, req.body || {})
+    res.status(status).json(body)
   } catch (error) {
-    console.error('Update supplier error:', error)
-    res.status(500).json({ success: false, message: 'Failed to update supplier' })
+    if (error instanceof MasterEditError) return res.status(error.status).json({ success: false, message: error.message })
+    console.error('Update suppliers error:', error)
+    res.status(500).json({ success: false, message: 'ไม่สามารถบันทึกการแก้ไขได้' })
   }
 })
 

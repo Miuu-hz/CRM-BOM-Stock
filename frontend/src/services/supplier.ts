@@ -52,9 +52,10 @@ const supplierService = {
     return res.data?.data
   },
 
-  async update(id: string, data: Partial<Supplier>): Promise<Supplier> {
+  /** คืน body ทั้งก้อน — pending_approval = true แปลว่าเป็นร่างรออนุมัติ ข้อมูลจริงยังไม่เปลี่ยน */
+  async update(id: string, data: Partial<Supplier>): Promise<{ data?: Supplier; pending_approval?: boolean; message?: string }> {
     const res = await api.put(`/suppliers/${id}`, data)
-    return res.data?.data
+    return res.data
   },
 
   async delete(id: string): Promise<void> {

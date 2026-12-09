@@ -789,7 +789,9 @@ function CustomerModal({ open, customer, onClose, onSave }: {
     setSaving(true)
     try {
       if (customer) {
-        await api.put(`/customers/${customer.id}`, form)
+        const res = await api.put(`/customers/${customer.id}`, form)
+        // พนักงานแก้ = ร่างรออนุมัติ ข้อมูลจริงยังไม่เปลี่ยน
+        if (res.data?.pending_approval) alert(res.data.message)
       } else {
         await api.post('/customers', form)
       }
