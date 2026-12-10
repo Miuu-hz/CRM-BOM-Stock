@@ -46,6 +46,8 @@ export interface BillConfig {
     showBankInfo: boolean
     showSignatures: boolean
     showQRCode: boolean
+    // false = ใบที่คนนอก (คนขับขนส่ง) ถือ ไม่พิมพ์ราคา/ยอดเงิน — ไม่ระบุ = โชว์
+    showPrices?: boolean
   }
   // กำหนด label ต่างๆ (buyer = คู่ค้าอีกฝั่งของเรา ไม่ว่าจะเป็นลูกค้าหรือผู้ขาย)
   labels: {
@@ -151,6 +153,7 @@ const BASE_CONFIGS: Record<Exclude<BillType, VariantType>, BillConfig> = {
       showBankInfo: false,
       showSignatures: true,
       showQRCode: false,  // ไม่ใช่เอกสารรับเงิน ไม่ต้องมี QR โอนเงิน
+      showPrices: false,  // คนขับ/ขนส่งภายนอกเห็นใบนี้ ไม่ใช่คู่สัญญาซื้อขาย
     },
     labels: {
       buyer: 'ลูกค้า',
@@ -339,6 +342,7 @@ const BASE_CONFIGS: Record<Exclude<BillType, VariantType>, BillConfig> = {
       showBankInfo: false,
       showSignatures: true,
       showQRCode: false,  // ไม่ใช่เอกสารรับเงิน ไม่ต้องมี QR โอนเงิน
+      showPrices: false,  // คนขับ/ขนส่งภายนอกเห็นใบนี้ ไม่ใช่คู่สัญญาซื้อขาย
     },
     labels: {
       buyer: 'ผู้ขาย',

@@ -197,6 +197,7 @@ const UnifiedBillTemplate = forwardRef<HTMLDivElement, UnifiedBillTemplateProps>
     const themeColor = settings?.brandColor || config.themeColor
     const showBank = config.fields.showBankInfo && settings?.showBankInfo !== false
     const showQr = config.fields.showQRCode && settings?.showPaymentQr !== false
+    const showPrices = config.fields.showPrices !== false
     // ช่องเซ็น/หมายเหตุท้ายบิลที่ตั้งไว้เป็นของเอกสารซื้อขาย ใบสั่งผลิต/ใบรับซื้อคืน/ใบหักกลบใช้ช่องเซ็นเฉพาะของตัวเอง
     const isWO = config.type === 'WORK_ORDER'
     const useOwnSignatures = isWO || config.type === 'CUSTOMER_BUYBACK' || config.type === 'CUSTOMER_OFFSET'
@@ -265,14 +266,19 @@ const UnifiedBillTemplate = forwardRef<HTMLDivElement, UnifiedBillTemplateProps>
                 <div key={item.id} className="receipt-item">
                   <div className="receipt-item-name">{item.name}</div>
                   {item.description && <div className="receipt-item-note">* {item.description}</div>}
-                  <div className="receipt-row">
-                    <span>{item.quantity} {unitLabel(item.unit)} × {formatCurrency(item.price)}</span>
-                    <span>{formatCurrency(item.total)}</span>
-                  </div>
+                  {showPrices ? (
+                    <div className="receipt-row">
+                      <span>{item.quantity} {unitLabel(item.unit)} × {formatCurrency(item.price)}</span>
+                      <span>{formatCurrency(item.total)}</span>
+                    </div>
+                  ) : (
+                    <div className="receipt-row"><span>{item.quantity} {unitLabel(item.unit)}</span><span /></div>
+                  )}
                 </div>
               ))}
 
               <div className="receipt-divider" />
+              {showPrices && (<>
               {data.discountTotal > 0 && (
                 <div className="receipt-row"><span>ส่วนลด</span><span>-{formatCurrency(data.discountTotal)}</span></div>
               )}
@@ -298,6 +304,7 @@ const UnifiedBillTemplate = forwardRef<HTMLDivElement, UnifiedBillTemplateProps>
               {data.paymentMethod && (
                 <div className="receipt-row"><span>{data.paymentMethod}</span><span>{formatCurrency(data.total)}</span></div>
               )}
+              </>)}
 
               {(showBank || showQr) && (
                 <div className="receipt-pay">
@@ -590,12 +597,14 @@ const UnifiedBillTemplate = forwardRef<HTMLDivElement, UnifiedBillTemplateProps>
                           <th className="col-item">คำอธิบาย</th>
                           <th className="col-qty">จำนวน</th>
                           <th className="col-unit">หน่วย</th>
+                          {showPrices && (<>
                           <th className="col-price">ราคา/หน่วย</th>
                           {columns.discount && <th className="col-discount">ส่วนลด</th>}
                           {columns.vat && data.vatTotal > 0 && <th className="col-vat">VAT</th>}
                           {/* เอกสารไม่มี VAT ห้ามมีถ้อยคำภาษี — ใบเสร็จธรรมดาไม่ใช่ใบกำกับภาษี */}
                           <th className="col-total">{data.vatTotal > 0 ? 'มูลค่าก่อนภาษี' : 'จำนวนเงิน'}</th>
                           {columns.wht && <th className="col-wht">WHT</th>}
+                          </>)}
                         </tr>
                       </thead>
                       <tbody>
@@ -608,6 +617,7 @@ const UnifiedBillTemplate = forwardRef<HTMLDivElement, UnifiedBillTemplateProps>
                             </td>
                             <td className="col-qty">{item.quantity}</td>
                             <td className="col-unit">{unitLabel(item.unit)}</td>
+                            {showPrices && (<>
                             <td className="col-price">{formatCurrency(item.price)}</td>
                             {columns.discount && (
                               <td className="col-discount">{item.discount > 0 ? formatCurrency(item.discount) : '0.00'}</td>
@@ -617,6 +627,7 @@ const UnifiedBillTemplate = forwardRef<HTMLDivElement, UnifiedBillTemplateProps>
                             )}
                             <td className="col-total">{formatCurrency(item.total)}</td>
                             {columns.wht && <td className="col-wht">{item.whtLabel || 'ไม่มี'}</td>}
+                            </>)}
                           </tr>
                         ))}
                       </tbody>
@@ -625,6 +636,7 @@ const UnifiedBillTemplate = forwardRef<HTMLDivElement, UnifiedBillTemplateProps>
 
                   <section className="bill-summary-section">
                     <div className="bill-summary-left">
+                      {showPrices && (<>
                       <div className="summary-line">
                         <span className="lbl">{data.vatTotal > 0 ? 'มูลค่ารายการที่ยังไม่รวมภาษีมูลค่าเพิ่ม 7%' : 'รวมเป็นเงิน'}</span>
                         <span>{formatCurrency(data.subtotal)} บาท</span>
@@ -657,6 +669,7 @@ const UnifiedBillTemplate = forwardRef<HTMLDivElement, UnifiedBillTemplateProps>
                         <span className="lbl">จำนวนเงินทั้งสิ้น</span>
                         <span>{numberToThaiText(data.total)}</span>
                       </div>
+                      </>)}
                       {data.notes && (
                         <div className="bill-notes">
                           <p className="bill-notes-label">หมายเหตุ:</p>
@@ -669,7 +682,7 @@ const UnifiedBillTemplate = forwardRef<HTMLDivElement, UnifiedBillTemplateProps>
                         </div>
                       )}
                     </div>
-                    <div className="bill-summary-right">
+                    {showPrices && <div className="bill-summary-right">
                       <div className="bill-summary-box" style={{ borderColor: themeColor }}>
                         <div className="summary-row">
                           <span className="small">จำนวนเงินทั้งสิ้น</span>
@@ -686,7 +699,7 @@ const UnifiedBillTemplate = forwardRef<HTMLDivElement, UnifiedBillTemplateProps>
                           <span style={{ color: themeColor }}>{formatCurrency(data.total - (data.whtTotal ?? 0))}</span>
                         </div>
                       </div>
-                    </div>
+                    </div>}
                   </section>
 
                   {/* รายละเอียดใบลดหนี้ตาม ป.80/2542 */}
