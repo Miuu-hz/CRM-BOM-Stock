@@ -2316,3 +2316,8 @@ tsc ผ่าน · backend 1615 / frontend 421 เทสต์ผ่าน · G
 - Rollback: dist /scratch/pre-sales-produce-dist + git revert
 
 ## 2026-12-07 — เลขแท็บใบส่งของนับ SHIPPED (ออกแล้วรอยืนยัน) · rollback: /scratch/pre-sales-dobadge-dist + git revert
+
+## 2026-12-10 — ใบส่งของ (DO) / ใบรับสินค้า (GR) ไม่พิมพ์ราคา (4a1c5d5)
+- เหตุ: คนขับขนส่งภายนอกถือใบนี้ ไม่ใช่คู่สัญญาซื้อขาย
+- แก้: BillConfig.fields.showPrices (ค่าเริ่มต้น true) = false สำหรับ DELIVERY + GOODS_RECEIPT → ซ่อนคอลัมน์ราคา/ส่วนลด/VAT/จำนวนเงิน/WHT และสรุปยอดเงิน ทั้ง A4/A5/thermal · เทสต์ utils/printBill.noprice.test.tsx
+- frontend อย่างเดียว ไม่รีสตาร์ท · Rollback: /scratch/pre-print-noprice-dist + git revert 4a1c5d5
