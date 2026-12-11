@@ -67,14 +67,14 @@
     "mainMenu": "เมนูหลัก",
     "userManagement": "จัดการผู้ใช้",
     "approvals": "การอนุมัติ",
-    "kanban": "Haku",
+    "kanban": "Phopy Work",
     "kanbanDesc": "บอร์ดจัดการงาน",
     "kanbanSso": {
-      "title": "เข้าใช้ Haku",
-      "confirm": "เข้าใช้ Haku ในนาม {{email}} ของธุรกิจ {{tenant}}?",
+      "title": "เข้าใช้ Phopy Work",
+      "confirm": "เข้าใช้ Phopy Work ในนาม {{email}} ของธุรกิจ {{tenant}}?",
       "confirmButton": "ยืนยัน",
       "cancel": "ยกเลิก",
-      "error": "ไม่สามารถเข้าใช้ Haku ได้ กรุณาลองใหม่อีกครั้ง",
+      "error": "ไม่สามารถเข้าใช้ Phopy Work ได้ กรุณาลองใหม่อีกครั้ง",
       "popupBlocked": "เบราว์เซอร์บล็อกการเปิดแท็บใหม่ กรุณาอนุญาต pop-up สำหรับเว็บไซต์นี้แล้วลองใหม่"
     },
     "receivables": "ลูกหนี้ / เจ้าหนี้",

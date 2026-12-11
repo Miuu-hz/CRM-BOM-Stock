@@ -649,7 +649,7 @@ function Sidebar({ mode }: SidebarProps) {
         )}
       </div>
 
-      {/* Phopy Kanban SSO confirm modal */}
+      {/* Phopy Work SSO confirm modal */}
       {kanbanModalOpen && (
         <div
           className="fixed inset-0 bg-[var(--fg-1)]/50 flex items-center justify-center z-[100] p-4"

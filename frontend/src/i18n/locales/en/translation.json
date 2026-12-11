@@ -100,14 +100,14 @@
     "logout": "Logout",
     "mainMenu": "Main Menu",
     "approvals": "Approvals",
-    "kanban": "Haku",
+    "kanban": "Phopy Work",
     "kanbanDesc": "Task board",
     "kanbanSso": {
-      "title": "Access Haku",
-      "confirm": "Sign in to Haku as {{email}} for {{tenant}}?",
+      "title": "Access Phopy Work",
+      "confirm": "Sign in to Phopy Work as {{email}} for {{tenant}}?",
       "confirmButton": "Confirm",
       "cancel": "Cancel",
-      "error": "Could not access Haku. Please try again.",
+      "error": "Could not access Phopy Work. Please try again.",
       "popupBlocked": "Your browser blocked the new tab. Please allow pop-ups for this site and try again."
     },
     "receivables": "Receivables / Payables",
